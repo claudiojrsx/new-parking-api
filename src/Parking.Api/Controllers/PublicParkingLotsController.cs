@@ -22,6 +22,7 @@ public class PublicParkingLotsController(
     CouponService couponService,
     PlaceEventService placeEventService,
     PlaceWeatherService placeWeatherService,
+    NightPlanService nightPlanService,
     IMemoryCache cache) : ControllerBase
 {
     // Limite anti-abuso dos eventos: no máximo 300 eventos por minuto por
@@ -216,6 +217,36 @@ public class PublicParkingLotsController(
     public async Task<ActionResult<PublicWeatherResponse>> GetWeather(Guid id,
         CancellationToken cancellationToken = default) =>
         Ok(await placeWeatherService.GetPublicAsync(id, cancellationToken));
+
+    /// <summary>
+    /// "Noite completa" do bar/quiosque (sem login): o destino e os
+    /// estacionamentos ativos/aprovados perto dele, ranqueados para a
+    /// noite (aberto agora conhecido e com vaga conhecida primeiro,
+    /// distância pesando forte, cupom pegável/reserva como empurrão —
+    /// fechado, lotado ou sem dado aparece com o estado honesto no
+    /// DTO, só ranqueia pior). radiusKm: padrão 2, válido de 0.2 a 10;
+    /// limit: padrão 5, válido de 1 a 10; fora disso, 400 em
+    /// português. Cada sugestão traz place (DTO público de sempre, com
+    /// distanceKm até o destino), distanceKm (linha reta, haversine),
+    /// walkingMinutes (estimativa: reta × 1,3 a 5 km/h, mínimo 1 — a
+    /// UI rotula como estimativa) e reasons só com os códigos
+    /// aplicáveis, nesta ordem: nearby (sempre), spotsAvailable
+    /// (vaga conhecida livre), openNow, coupon, reservation. Destino
+    /// inexistente, inativo ou não aprovado é o mesmo 404 genérico do
+    /// detalhe público; destino estacionamento ativo/aprovado é 400
+    /// (a Noite completa parte de bar ou quiosque). Ver seção "Noite
+    /// completa" do README.
+    /// </summary>
+    [HttpGet("{id:guid}/night-plan")]
+    [ProducesResponseType(typeof(PublicNightPlanResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<PublicNightPlanResponse>> GetNightPlan(Guid id,
+        [FromQuery] string? radiusKm,
+        [FromQuery] string? limit,
+        CancellationToken cancellationToken = default) =>
+        Ok(await nightPlanService.GetPublicAsync(id, radiusKm, limit,
+            cancellationToken));
 
     /// <summary>
     /// Cupons do local (sem login): campanhas ativas dentro da janela, com

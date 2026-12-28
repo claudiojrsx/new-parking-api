@@ -222,6 +222,7 @@ para cair no ponto correto do mapa. Para ver só um tipo:
 | GET | `/public/parking-lots/by-ids?ids=id1,id2` | — | Ativos de uma lista de ids (favoritos do aparelho; máx. 100, na ordem pedida) |
 | GET | `/public/parking-lots/{id}/menu` | — | Cardápio público do quiosque/bar (estacionamento/inativo/inexistente = 404) |
 | GET | `/public/parking-lots/{id}/weather` | — | Clima e condição do mar do quiosque (Open-Meteo, cache ~30 min; só quiosque ativo/aprovado, resto = 404; duas fontes fora = 503) — seção **Clima e condição do mar no quiosque** |
+| GET | `/public/parking-lots/{id}/night-plan?radiusKm=&limit=` | — | **Noite completa**: estacionamentos perto do bar/quiosque, ranqueados (aberto agora + vaga conhecida, distância, cupom/reserva) — seção **Noite completa** |
 | GET | `/public/parking-lots/{id}/events` | — | Agenda pública de eventos: ocorrências dos ativos em 14 dias (hoje até hoje+13, America/Sao_Paulo; a de ontem ainda rolando entra) — seção **Agenda de eventos e happy hour** |
 | GET | `/public/parking-lots/{id}/coupons` | — | Campanhas de cupom ativas na janela (esgotada marcada `exhausted`) — seção **Cupons** |
 | POST | `/public/parking-lots/{id}/coupons/{campaignId}/claim` | — ou Bearer (header `X-Device-Token`) | Pega um cupom (um por aparelho/campanha; logado, um por conta e vincula — seção **Conta do visitante**; recompensa com `pointsCost` exige login e saldo — seção **Pontos e fidelidade**) |
@@ -1539,8 +1540,9 @@ dotnet ef database update --project src\Parking.Infrastructure --startup-project
 - Multi-tipo v2 (quando fizer sentido): o cardápio, as câmeras e a
   reserva de mesa/vaga já chegaram — ver **Cardápio de quiosques e
   bares**, **Câmeras dos locais** e **Reserva de mesa e vaga**.
-  Restam da lista de ideias: "Noite completa" e clima/condição do mar
-  na página do quiosque.
+  Da lista de ideias, clima/condição do mar na página do quiosque e
+  "Noite completa" também já chegaram — ver **Clima e condição do mar
+  no quiosque** e **Noite completa**.
 - Foto em storage de objetos já chegou (S3/R2, ver **Storage de
   fotos**); deploy com domínio/HTTPS e o combo gratuito estão no
   pacote `parking-deploy` (ver abaixo).
@@ -2292,3 +2294,88 @@ chame de novo em seguida: mesma resposta e mesmo `observedAtUtc`
 (cache); 4) o mesmo id de um estacionamento ou bar = 404; 5) sem
 internet na API, quiosque em grade ainda não cacheada = 503 com a
 mensagem acima.
+
+## Noite completa
+
+Estacionamentos perto do bar/quiosque para deixar o carro e ir a pé:
+**`GET /public/parking-lots/{id}/night-plan?radiusKm=2&limit=5`**, sem
+login. **Sem migration**, sem mudança de modelo, sem variável nova e
+sem pacote novo — sobe junto com a API, nos dois providers (SQL Server
+e PostgreSQL). Preserve seu `appsettings.Development.json` e
+`wwwroot/uploads` ao substituir a pasta, como sempre. No deploy, a
+rota já cai no `/public/*` do Caddy e no Render não há nada para
+configurar.
+
+**Destino:** só bar ou quiosque de praia **ativo e aprovado**.
+Inexistente, pendente/recusado/suspenso ou desativado responde o
+mesmo `404 { "error": "Local não encontrado." }` do detalhe público,
+sem vazar existência nem estado. Destino **estacionamento** ativo e
+aprovado é `400` em português — decisão de produto: a Noite completa
+parte de bar ou quiosque e sugere onde estacionar, então partir de um
+estacionamento não faz sentido no fluxo (estacionamento fora do ar
+continua 404 genérico, como qualquer local não público).
+
+**Parâmetros:** `radiusKm` é o raio a partir das coordenadas do
+destino (padrão 2, válido de 0.2 a 10) e `limit` é o máximo de
+sugestões (padrão 5, válido de 1 a 10). Fora da faixa — ou malformado,
+tipo `radiusKm=abc`/`limit=2.5` — é `400` em português
+(`{ "error": "..." }`), recusado antes de olhar o destino.
+
+**Resposta 200** (camelCase): `destination` (DTO público de sempre do
+bar/quiosque, com `distanceKm` null), `generatedAtUtc` (instante em
+que o plano foi montado, UTC — aberto agora, vagas e cupom são o
+retrato desse instante), `radiusKm` (o raio efetivamente usado) e
+`suggestions[]`, cada uma com:
+
+- `place` — DTO público de sempre do estacionamento (sem `OwnerId`
+  nem dado pessoal), com `distanceKm` até o destino;
+- `distanceKm` — distância em linha reta (haversine) até o destino,
+  em km com 3 casas, igual ao `distanceKm` dentro de `place`;
+- `walkingMinutes` — **estimativa** de caminhada: linha reta × 1,3
+  (o trajeto real pela rua é mais longo que a reta), a 5 km/h,
+  arredondado para cima, mínimo 1. Não é rota calculada; a UI rotula
+  como estimativa (ex.: "~6 min a pé (estimativa)");
+- `reasons` — só os códigos aplicáveis, sempre nesta ordem:
+  `nearby` (sempre — está dentro do raio), `spotsAvailable`
+  (disponibilidade conhecida e vaga livre: `totalSpots > 0` e
+  `availableSpots > 0`), `openNow` (`isOpenNow === true` pelo horário
+  cadastrado, fuso America/Sao_Paulo), `coupon` (`hasCoupon`: cupom
+  pegável agora — campanha ativa, na janela e não esgotada) e
+  `reservation` (`reservationsEnabled`).
+
+**Quem entra:** só estacionamentos ativos e aprovados dentro do raio,
+excluindo o próprio destino. Fechado agora, lotado ou sem dado
+**não é escondido**: aparece com o estado honesto no DTO
+(`isOpenNow`/`availability`), só ranqueia pior e não ganha o código
+correspondente. Disponibilidade nunca é inventada: `totalSpots` 0 é
+"sem dado" (o dono não informou; `availableSpots` é forçado a 0 nesse
+caso), diferente de lotado conhecido (`totalSpots > 0` e
+`availableSpots` 0) — sem dado, sem `spotsAvailable`.
+
+**Ranking:** pontuação, maior primeiro. Aberto agora conhecido vale
+40 (horário não informado, 15; fechado conhecido, 0) e vaga conhecida
+livre vale 40 (sem dado, 15; lotado conhecido, 0). Cupom pegável soma
+4 e reserva ligada soma 3 — empurrão/desempate: passa um
+estacionamento no mesmo estado até ~270 m mais perto, não esconde um
+muito mais perto. A distância desconta **15 pontos por km**, então
+pesa forte: entre iguais o mais perto ganha sempre, e um aberto com
+vaga a 2 km (50 pontos) ainda passa um sem nenhum dado colado no
+destino (30 pontos), mas não um aberto com vaga mais perto. Empate de
+pontuação cai para menor distância, cupom, reserva, nome e id (ordem
+estável entre chamadas).
+
+Por dentro é um serviço fino (`NightPlanService`) compondo o que já
+existe — detalhe público para o destino e busca pública
+(`type=parking` + coordenadas do destino + raio) para as sugestões —
+sem duplicar regra de aberto agora, cupom pegável ou disponibilidade.
+
+**Como testar:** 1) suba a API (perfil http, porta 5096); 2) pegue o
+id de um bar ou quiosque aprovado na busca pública e chame
+`GET /public/parking-lots/{id}/night-plan` — 200 com `destination`,
+`radiusKm: 2` e até 5 sugestões ranqueadas, cada uma com
+`distanceKm`, `walkingMinutes` e `reasons`; 3)
+`?radiusKm=0.5&limit=3` recorta raio e quantidade, e
+`?radiusKm=20` ou `?limit=0` é 400 em português; 4) o id de um
+estacionamento aprovado é 400 dizendo que a Noite completa parte de
+bar ou quiosque; 5) id inexistente ou de local pendente é o 404
+genérico de sempre.
