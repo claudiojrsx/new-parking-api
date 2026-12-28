@@ -1,23 +1,47 @@
 namespace Parking.Application.Dtos;
 
 /// <summary>
-/// Visão pública de um estacionamento (busca do motorista, sem login).
-/// Não expõe OwnerId nem dados internos: só o que ajuda a decidir onde parar.
+/// Visão pública de um local (busca sem login): estacionamento, quiosque
+/// de praia ou bar. Não expõe OwnerId nem dados internos: só o que ajuda a
+/// decidir onde ir. Campos por tipo: estacionamento usa
+/// <see cref="PriceTable"/>/<see cref="Availability"/> (e devolve
+/// priceLevel null, liveStatus "unknown"); quiosque/bar usa
+/// <see cref="PriceLevel"/>/<see cref="LiveStatus"/> (e devolve tabela e
+/// vagas zeradas — o front decide o que mostrar pelo <see cref="Type"/>).
 /// </summary>
 public record PublicParkingLotResponse(
     Guid Id,
+    /// <summary>Tipo do local: "parking", "beachKiosk" ou "bar".</summary>
+    string Type,
     string Name,
     string Address,
     string? Neighborhood,
+    /// <summary>CEP normalizado "00000-000"; null = não informado.</summary>
+    string? PostalCode,
     double Latitude,
     double Longitude,
     string? Phone,
     string? WhatsApp,
     /// <summary>Texto livre legado; o horário que vale é o estruturado abaixo.</summary>
     string? OpeningHours,
+    /// <summary>Foto de capa (primeira da galeria); null sem fotos.</summary>
     string? PhotoUrl,
-    /// <summary>Comodidades pelos códigos da API (covered, pix...); vazio = nenhuma.</summary>
+    /// <summary>Galeria ordenada (até 8; a primeira é a capa); vazio = sem fotos.</summary>
+    IReadOnlyList<ParkingLotPhotoResponse> Photos,
+    /// <summary>Quantidade de fotos da galeria.</summary>
+    int PhotoCount,
+    /// <summary>Comodidades pelos códigos da API (covered, wifi, pix...); vazio = nenhuma.</summary>
     IReadOnlyList<string> Amenities,
+    /// <summary>Descrição livre do local; null = não informada.</summary>
+    string? Description,
+    /// <summary>Faixa de preço 1–4 (quiosque/bar); null = não informada ou estacionamento.</summary>
+    int? PriceLevel,
+    /// <summary>Movimento ao vivo: "unknown", "quiet", "moderate" ou "busy" (estacionamento: sempre "unknown").</summary>
+    string LiveStatus,
+    /// <summary>Quando o movimento foi informado (UTC, ISO 8601); null quando "unknown".</summary>
+    DateTime? LiveStatusUpdatedAt,
+    /// <summary>Etiquetas livres do local; vazio = nenhuma.</summary>
+    IReadOnlyList<string> Tags,
     PriceTableResponse PriceTable,
     AvailabilityResponse Availability,
     /// <summary>Horário estruturado (segunda a domingo); vazio = não informado.</summary>
@@ -29,4 +53,67 @@ public record PublicParkingLotResponse(
     /// <summary>Horário de hoje: "08:00–22:00", "24 horas" ou "Fechado".</summary>
     string? TodayHoursLabel,
     /// <summary>Distância em km até o ponto de referência; null quando a busca não informou coordenadas.</summary>
-    double? DistanceKm);
+    double? DistanceKm,
+    /// <summary>Média das avaliações visíveis (1–5, 1 casa); null sem avaliações.</summary>
+    double? AverageRating,
+    /// <summary>Quantidade de avaliações visíveis.</summary>
+    int ReviewCount,
+    /// <summary>
+    /// Tem cardápio com itens (só quiosque/bar; estacionamento é sempre
+    /// false). É o sinal para mostrar o botão "Ver cardápio":
+    /// hasMenu = menuItemCount &gt; 0.
+    /// </summary>
+    bool HasMenu,
+    /// <summary>Quantidade de itens do cardápio (todas as categorias); 0 sem cardápio.</summary>
+    int MenuItemCount,
+    /// <summary>
+    /// Tem câmera pública para assistir ao vivo: hasLiveCamera é
+    /// liveCameraCount &gt; 0 — é o sinal para mostrar o botão "Ao vivo".
+    /// Câmera privada não conta e nunca aparece aqui.
+    /// </summary>
+    bool HasLiveCamera,
+    /// <summary>Quantidade de câmeras públicas; 0 sem nenhuma pública.</summary>
+    int LiveCameraCount,
+    /// <summary>
+    /// Câmeras públicas do local (até 4, ordenadas por sortOrder),
+    /// somente as públicas — a URL de uma câmera privada nunca aparece
+    /// em resposta pública. O servidor não faz proxy: o navegador do
+    /// visitante conecta direto na streamUrl (HTTPS + CORS na origem).
+    /// </summary>
+    IReadOnlyList<PublicPlaceCameraResponse> Cameras,
+    /// <summary>
+    /// Tem cupom pegável agora (campanha ativa, na janela e não esgotada):
+    /// hasCoupon é couponCount &gt; 0 — é o sinal para mostrar o selo de
+    /// cupom no card. As campanhas são em
+    /// GET /public/parking-lots/{id}/coupons.
+    /// </summary>
+    bool HasCoupon,
+    /// <summary>Quantidade de campanhas de cupom pegáveis agora; 0 sem nenhuma.</summary>
+    int CouponCount,
+    /// <summary>Aprovado pela administração = selo "Local verificado" (público só traz aprovados).</summary>
+    bool IsVerified,
+    /// <summary>
+    /// Tem evento ativo com ocorrência na janela pública de 14 dias
+    /// (hoje até hoje + 13, ou o de ontem ainda rolando) — selo de agenda
+    /// no card. Evento pausado e único vencido não contam.
+    /// </summary>
+    bool HasEvents,
+    /// <summary>Quantidade de eventos ATIVOS cadastrados (pausado não conta).</summary>
+    int EventCount,
+    /// <summary>
+    /// Primeiro evento de hoje por horário (o de ontem ainda rolando vem
+    /// primeiro, com isOngoing); null = nada hoje. Alimenta o selo
+    /// "Hoje: ..." e o filtro onlyHappeningToday da busca.
+    /// </summary>
+    TodayEventResponse? TodayEvent,
+    /// <summary>
+    /// O local aceita pedido de reserva (mesa no quiosque/bar, vaga no
+    /// estacionamento) — é o sinal para mostrar o botão "Reservar".
+    /// Pedir exige login: POST /public/parking-lots/{id}/reservations.
+    /// </summary>
+    bool ReservationsEnabled,
+    /// <summary>
+    /// Capacidade reservável por horário sobreposto (1–200): vagas no
+    /// estacionamento, mesas no quiosque/bar.
+    /// </summary>
+    int ReservationCapacity);

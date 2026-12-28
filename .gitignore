@@ -31,4 +31,8 @@ appsettings.Production.json
 ## Fotos enviadas pelos donos (runtime, nunca commitar)
 src/Parking.Api/wwwroot/uploads/**
 !src/Parking.Api/wwwroot/uploads/.gitkeep
-dotnet-sdk-8.0.428-win-x64.exe
+
+## Instaladores e binários grandes (nunca commitar)
+*.exe
+*.msi
+*.zip

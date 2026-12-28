@@ -1,25 +1,49 @@
+using System.Security.Claims;
 using System.Text;
+using System.Text.Json;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using Parking.Api.Middleware;
+using Parking.Api.Realtime;
+using Parking.Application.Interfaces;
 using Parking.Application.Services;
 using Parking.Infrastructure;
+using Parking.Infrastructure.Data;
 using Parking.Infrastructure.Data.Seed;
 using Parking.Infrastructure.Security;
 
-// Seed de demonstração é comando explícito (--seed), nunca automático na
-// subida normal. O argumento sai da lista antes do CreateBuilder para o
-// provedor de configuração de linha de comando não tentar interpretá-lo.
+// Seed de demonstração (--seed) e migrations (--migrate) são comandos
+// explícitos, nunca automáticos na subida normal. Os argumentos saem da
+// lista antes do CreateBuilder para o provedor de configuração de linha
+// de comando não tentar interpretá-los.
 var seedRequested = args.Contains("--seed");
-var builder = WebApplication.CreateBuilder(args.Where(a => a != "--seed").ToArray());
+var migrateRequested = args.Contains("--migrate");
+var builder = WebApplication.CreateBuilder(
+    args.Where(a => a != "--seed" && a != "--migrate").ToArray());
 
 // ----- Serviços da aplicação -----
 builder.Services.AddScoped<AuthService>();
 builder.Services.AddScoped<ParkingLotService>();
+builder.Services.AddScoped<MetricsService>();
+builder.Services.AddScoped<ReviewService>();
+builder.Services.AddScoped<MenuService>();
+builder.Services.AddScoped<CameraService>();
+builder.Services.AddScoped<CouponService>();
+builder.Services.AddScoped<AccountService>();
+builder.Services.AddScoped<AdminService>();
+builder.Services.AddScoped<NotificationService>();
+builder.Services.AddScoped<PlaceEventService>();
+builder.Services.AddScoped<PointsService>();
+builder.Services.AddScoped<ReservationService>();
+// Cache em memória só para o limite anti-abuso dos eventos públicos
+// (contagem por IP, sem gravar IP em banco nenhum).
+builder.Services.AddMemoryCache();
 // Relógio do "aberto agora" (o serviço converte para America/Sao_Paulo).
 builder.Services.AddSingleton(TimeProvider.System);
-// Fotos de capa ficam em wwwroot/uploads/parking-lots e são servidas
+// Fotos da galeria ficam em wwwroot/uploads/parking-lots e são servidas
 // como arquivo estático (photoUrl relativo /uploads/...).
 var uploadsRootPath = Path.Combine(builder.Environment.ContentRootPath,
     "wwwroot", "uploads", "parking-lots");
@@ -28,11 +52,49 @@ builder.Services.AddInfrastructure(builder.Configuration, uploadsRootPath,
     builder.Environment.IsDevelopment());
 builder.Services.AddControllers();
 
-// CORS para o Angular local (parking-admin). Ajuste as origens em produção.
+// Tempo real (SignalR): hub /hubs/realtime só empurra eventos para a
+// conta logada (notificationCreated, reservationChanged, pointsChanged
+// — ver RealtimeEvents). Payload em camelCase, igual ao resto da API.
+// Instância única: sem backplane, o evento só chega em quem está
+// conectado NESTA instância (limite documentado no README; escalar
+// para várias instâncias pede backplane Redis — AddStackExchangeRedis).
+builder.Services.AddSignalR()
+    .AddJsonProtocol(options =>
+        options.PayloadSerializerOptions.PropertyNamingPolicy =
+            JsonNamingPolicy.CamelCase);
+builder.Services.AddSingleton<IRealtimeNotifier, SignalRRealtimeNotifier>();
+
+// CORS: em produção o front é servido na mesma origem da API (reverse
+// proxy), então CORS nem entra no caminho. As origens são configuráveis
+// por ambiente (Cors__AllowedOrigins, separadas por vírgula) para o caso
+// de o front um dia ficar em outro domínio; o padrão é o Angular local.
+// AllowCredentials é exigência do SignalR quando o cliente manda
+// credenciais na negociação do hub (o nosso usa accessTokenFactory, sem
+// cookies — mas com credenciais liberadas a negociação cross-origin do
+// hub funciona nos dois modos). Seguro aqui porque as origens são uma
+// lista fechada (nunca "*"): só a origem do front recebe o
+// Access-Control-Allow-Credentials.
+var corsOrigins = (builder.Configuration["Cors:AllowedOrigins"] ?? "http://localhost:4200")
+    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 builder.Services.AddCors(options => options.AddPolicy("AngularDev", policy => policy
-    .WithOrigins("http://localhost:4200")
+    .WithOrigins(corsOrigins)
     .AllowAnyHeader()
-    .AllowAnyMethod()));
+    .AllowAnyMethod()
+    .AllowCredentials()));
+
+// Atrás do reverse proxy (Caddy no deploy), o esquema/host/IP reais vêm
+// nos headers X-Forwarded-*. Sem isso a API acha que toda requisição é
+// http e o redirect para HTTPS entra em loop. As listas de proxies
+// conhecidos são limpas porque o proxy roda na rede interna do Docker
+// (IP variável) e a API não é exposta diretamente para a internet.
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor
+        | ForwardedHeaders.XForwardedProto
+        | ForwardedHeaders.XForwardedHost;
+    options.KnownNetworks.Clear();
+    options.KnownProxies.Clear();
+});
 
 // ----- Autenticação JWT -----
 var jwtOptions = builder.Configuration.GetSection(JwtOptions.SectionName).Get<JwtOptions>() ?? new JwtOptions();
@@ -56,6 +118,26 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtOptions.Key)),
             ClockSkew = TimeSpan.FromMinutes(1)
         };
+        // Tempo real: navegador não manda header Authorization no
+        // WebSocket, então o cliente SignalR (accessTokenFactory) manda
+        // o JWT na query string como access_token. Aceito SOMENTE no
+        // caminho do hub — nas rotas REST o token continua vindo só do
+        // header (query em REST não autentica nada) e o token nunca é
+        // logado. Padrão documentado do SignalR com JwtBearer.
+        options.Events = new JwtBearerEvents
+        {
+            OnMessageReceived = context =>
+            {
+                var accessToken = context.Request.Query["access_token"];
+                var path = context.HttpContext.Request.Path;
+                if (!string.IsNullOrEmpty(accessToken)
+                    && path.StartsWithSegments("/hubs/realtime"))
+                {
+                    context.Token = accessToken;
+                }
+                return Task.CompletedTask;
+            }
+        };
     });
 builder.Services.AddAuthorization();
 
@@ -65,10 +147,17 @@ builder.Services.AddSwaggerGen(options =>
 {
     options.SwaggerDoc("v1", new OpenApiInfo
     {
-        Title = "Parking API",
+        Title = "Maré API",
         Version = "v1",
-        Description = "Backend do Parking: busca pública de estacionamentos (sem login, /public/parking-lots) " +
-                      "e área do dono com autenticação JWT e CRUD (/parking-lots)."
+        Description = "Backend do Maré: busca pública de estacionamentos, quiosques de praia e bares " +
+                      "(sem login, /public/parking-lots — filtre por type=parking|beachKiosk|bar), área do dono " +
+                      "com autenticação JWT e CRUD (/parking-lots) e conta opcional do visitante (/me: favoritos, " +
+                      "cupons e avaliações sincronizados e central de alertas em /me/notifications; " +
+                      "pegar cupom e avaliar aceitam JWT opcional; reservar mesa/vaga exige login: " +
+                      "POST /public/parking-lots/{id}/reservations e /me/reservations). " +
+                      "Tempo real: hub SignalR /hubs/realtime (JWT via accessTokenFactory; eventos " +
+                      "notificationCreated, reservationChanged e pointsChanged só para a própria conta). " +
+                      "As rotas mantêm o nome histórico para os três tipos."
     });
 
     var securityScheme = new OpenApiSecurityScheme
@@ -105,18 +194,124 @@ if (seedRequested)
     var result = await seeder.SeedAsync();
     Console.WriteLine("Seed de demonstração concluído.");
     Console.WriteLine(result.UserCreated
-        ? $"Usuário demo criado: {DemoDataSeeder.DemoName} <{DemoDataSeeder.DemoEmail}>"
-        : $"Usuário demo já existia: {DemoDataSeeder.DemoName} <{DemoDataSeeder.DemoEmail}>");
-    Console.WriteLine($"Estacionamentos de exemplo criados: {result.LotsCreated}; " +
+        ? $"Usuário demo criado: {result.DemoUserName} <{DemoDataSeeder.DemoEmail}>"
+        : $"Usuário demo já existia: {result.DemoUserName} <{DemoDataSeeder.DemoEmail}>");
+    Console.WriteLine($"Locais de exemplo criados: {result.LotsCreated}; " +
                       $"já existiam: {result.LotsAlreadyExisted} " +
                       $"(comodidades preenchidas em {result.AmenitiesFilled} que estavam sem nenhuma).");
+    Console.WriteLine($"  Estacionamentos: {result.ParkingCreated} criados, " +
+                      $"{result.ParkingAlreadyExisted} já existiam.");
+    Console.WriteLine($"  Quiosques de praia: {result.BeachKiosksCreated} criados, " +
+                      $"{result.BeachKiosksAlreadyExisted} já existiam.");
+    Console.WriteLine($"  Bares: {result.BarsCreated} criados, " +
+                      $"{result.BarsAlreadyExisted} já existiam.");
+    Console.WriteLine(result.ReviewsCreated > 0
+        ? $"Avaliações de exemplo geradas: {result.ReviewsCreated} avaliações fictícias dos últimos 60 dias " +
+          "(só nos locais que ainda não tinham nenhuma)."
+        : "Avaliações de exemplo: todos os exemplos já tinham avaliações, nada foi gerado de novo.");
+    Console.WriteLine(result.PhotosCreated > 0
+        ? $"Galeria de exemplo gerada: {result.PhotosCreated} fotos fictícias em " +
+          $"{result.PhotoLotsFilled} locais de exemplo."
+        : "Galeria de exemplo: os exemplos já tinham fotos, nada foi gerado de novo.");
+    Console.WriteLine(result.MenusCreated > 0
+        ? $"Cardápios de exemplo gerados: {result.MenusCreated} cardápios " +
+          $"({result.MenuItemsCreated} itens) nos quiosques/bares de exemplo " +
+          "(só onde ainda não havia cardápio)."
+        : "Cardápios de exemplo: os quiosques/bares de exemplo já tinham cardápio, nada foi gerado de novo.");
+    Console.WriteLine(result.CamerasCreated > 0
+        ? $"Câmeras de demonstração criadas: {result.CamerasCreated} câmera(s) pública(s) " +
+          "(stream HLS de teste da Mux) num estacionamento e num quiosque de exemplo " +
+          "(só onde ainda não havia câmera nenhuma)."
+        : "Câmeras de demonstração: os locais de exemplo já tinham câmera, nada foi gerado de novo.");
+    Console.WriteLine(result.CouponsCreated > 0
+        ? $"Cupons de exemplo criados: {result.CouponsCreated} campanha(s) ativa(s) " +
+          "(estacionamento, quiosque e bar de exemplo, válidas por 60 dias; " +
+          "só onde ainda não havia campanha nenhuma)."
+        : "Cupons de exemplo: os locais de exemplo já tinham campanha, nada foi gerado de novo.");
+    Console.WriteLine(result.RewardsCreated > 0
+        ? "Recompensa de fidelidade de exemplo criada: 1 campanha com custo de 50 pontos " +
+          "num estacionamento de exemplo (válida por 60 dias; sem pontos fictícios e sem avisos)."
+        : "Recompensa de fidelidade de exemplo: os locais de exemplo já tinham recompensa, nada foi criado de novo.");
+    Console.WriteLine(result.ReservationsEnabledCount > 0
+        ? $"Reservas de exemplo ligadas: {result.ReservationsEnabledCount} local(is) " +
+          "(2 estacionamentos, 2 quiosques e 2 bares de exemplo, capacidades 10/8/6; " +
+          "só onde ainda estava desligado, sem reserva fictícia)."
+        : "Reservas de exemplo: os locais de exemplo já estavam com reservas ligadas, nada foi alterado.");
+    Console.WriteLine(result.PlaceEventsCreated > 0
+        ? $"Agenda de eventos de exemplo criada: {result.PlaceEventsCreated} evento(s) " +
+          "(semanais + únicos com data do seed, nos quiosques/bares e num estacionamento; " +
+          "só onde ainda não havia evento nenhum, sem gerar avisos)."
+        : "Agenda de eventos de exemplo: os locais de exemplo já tinham eventos, nada foi gerado de novo.");
+    Console.WriteLine(result.EventsCreated > 0
+        ? $"Histórico de métricas de exemplo gerado: {result.EventsCreated} eventos dos últimos 30 dias " +
+          "(só nos locais que ainda não tinham nenhum)."
+        : "Histórico de métricas: todos os exemplos já tinham eventos, nada foi gerado de novo.");
     Console.WriteLine($"Para editar os exemplos, entre no front com {DemoDataSeeder.DemoEmail} / {DemoDataSeeder.DemoPassword} " +
                       "(conta de demonstração local — apague ou troque a senha antes de qualquer uso real).");
     return;
 }
 
+// ----- Migrations: comando explícito (--migrate) ou opt-in por ambiente ----
+// Nunca aplicadas sem o Claudio saber: ou ele roda --migrate uma vez, ou
+// liga Database__ApplyMigrations=true no ambiente (é o que o pacote de
+// deploy faz no .env do servidor). Fora isso, a subida normal não toca
+// no schema. Ver README do pacote de deploy (parking-deploy).
+async Task ApplyMigrationsAsync()
+{
+    using var scope = app.Services.CreateScope();
+    var db = scope.ServiceProvider.GetRequiredService<ParkingDbContext>();
+    var logger = scope.ServiceProvider
+        .GetRequiredService<ILoggerFactory>().CreateLogger("Migrations");
+
+    // O banco pode demorar alguns segundos para aceitar conexão na
+    // primeira subida do compose; tenta por até ~1 minuto antes de falhar.
+    for (var attempt = 1; ; attempt++)
+    {
+        try
+        {
+            var pending = (await db.Database.GetPendingMigrationsAsync()).ToList();
+            if (pending.Count == 0)
+            {
+                logger.LogInformation(
+                    "Migrations ({Provider}): banco já está atualizado, nada a aplicar.",
+                    db.Provider.DisplayName());
+                return;
+            }
+
+            logger.LogInformation("Migrations pendentes no {Provider} ({Count}): {Pending}",
+                db.Provider.DisplayName(), pending.Count, string.Join(", ", pending));
+            await db.Database.MigrateAsync();
+            logger.LogInformation("Migrations aplicadas com sucesso no {Provider}.",
+                db.Provider.DisplayName());
+            return;
+        }
+        catch (Exception ex) when (attempt < 12)
+        {
+            logger.LogWarning(
+                "Banco ainda não respondeu (tentativa {Attempt}/12): {Message}. Nova tentativa em 5s...",
+                attempt, ex.Message);
+            await Task.Delay(TimeSpan.FromSeconds(5));
+        }
+    }
+}
+
+if (migrateRequested)
+{
+    await ApplyMigrationsAsync();
+    Console.WriteLine("Migrations concluídas. Encerrando sem subir o servidor.");
+    return;
+}
+
+if (builder.Configuration.GetValue("Database:ApplyMigrations", false))
+{
+    await ApplyMigrationsAsync();
+}
+
+app.UseForwardedHeaders();
 app.UseMiddleware<ExceptionHandlingMiddleware>();
 
+// Swagger só em Development: em produção a documentação interativa da
+// API não fica exposta na internet (decisão do pacote de deploy).
 if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();
@@ -125,7 +320,12 @@ if (app.Environment.IsDevelopment())
 
 // Em Development a API roda em http (perfil http, porta 5096) para o Angular
 // consumir sem redirect — redirect quebra o preflight do CORS.
-if (!app.Environment.IsDevelopment())
+// Em produção atrás do Caddy, quem força HTTPS é o proxy (a API só recebe
+// http na rede interna); o pacote de deploy desliga este redirect com
+// HttpsRedirection__Enabled=false para não criar loop nem quebrar o
+// healthcheck interno. Sem proxy na frente, deixe ligado (padrão).
+if (!app.Environment.IsDevelopment()
+    && builder.Configuration.GetValue("HttpsRedirection:Enabled", true))
 {
     app.UseHttpsRedirection();
 }
@@ -133,9 +333,62 @@ if (!app.Environment.IsDevelopment())
 app.UseStaticFiles(); // fotos de capa em /uploads/parking-lots/...
 app.UseCors("AngularDev");
 app.UseAuthentication();
+// Conta bloqueada pela administração: token já emitido deixa de valer
+// (403) em qualquer rota autenticada — bloquear precisa ter efeito
+// imediato, não só no próximo login. Anônimo não é afetado.
+app.Use(async (context, next) =>
+{
+    var sub = context.User.FindFirstValue(
+        System.IdentityModel.Tokens.Jwt.JwtRegisteredClaimNames.Sub);
+    if (context.User.Identity?.IsAuthenticated == true
+        && Guid.TryParse(sub, out var userId))
+    {
+        var users = context.RequestServices
+            .GetRequiredService<Parking.Application.Interfaces.IUserRepository>();
+        var user = await users.GetByIdAsync(userId, context.RequestAborted);
+        if (user is { IsBlocked: true })
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            context.Response.ContentType = "application/json";
+            await context.Response.WriteAsync(
+                "{\"error\":\"Sua conta foi bloqueada pela administração da Maré.\"}");
+            return;
+        }
+    }
+    await next();
+});
 app.UseAuthorization();
 
-app.MapGet("/", () => Results.Ok(new { name = "Parking API", status = "ok" }));
+app.MapGet("/", () => Results.Ok(new { name = "Maré API", status = "ok" }));
+
+// Saúde para o healthcheck do Docker/proxy: confirma que a API subiu E
+// que o banco configurado (SQL Server ou PostgreSQL) responde. Sem
+// autenticação e sem expor detalhe interno além do provider em uso.
+app.MapGet("/health", async (ParkingDbContext db, CancellationToken cancellationToken) =>
+{
+    var provider = db.Provider.ToString();
+    try
+    {
+        var canConnect = await db.Database.CanConnectAsync(cancellationToken);
+        return canConnect
+            ? Results.Ok(new { status = "ok", database = "ok", provider })
+            : Results.Json(new { status = "degraded", database = "unreachable", provider },
+                statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
+    catch
+    {
+        return Results.Json(new { status = "degraded", database = "unreachable", provider },
+            statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
+});
+
 app.MapControllers();
+
+// Hub de tempo real (SignalR): autenticado com o JWT de sempre
+// (access_token na query só neste caminho — ver JwtBearer acima) e
+// conta bloqueada/excluída abortada na conexão (ver RealtimeHub).
+// Em produção o reverse proxy precisa repassar /hubs (WebSocket) para
+// a API, igual às outras rotas — ver README, seção Tempo real.
+app.MapHub<RealtimeHub>("/hubs/realtime");
 
 app.Run();

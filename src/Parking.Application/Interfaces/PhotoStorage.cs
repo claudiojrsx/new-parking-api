@@ -1,9 +1,9 @@
 namespace Parking.Application.Interfaces;
 
 /// <summary>
-/// Guarda a foto de capa de um estacionamento e devolve o caminho público
+/// Guarda uma foto da galeria de um estacionamento e devolve o caminho público
 /// relativo (ex.: /uploads/parking-lots/{id}/{guid}.jpg), que é o que fica
-/// salvo em ParkingLot.PhotoUrl. Hoje a implementação grava em disco local
+/// salvo em ParkingLotPhoto.Url (e na capa, ParkingLot.PhotoUrl). Hoje a implementação grava em disco local
 /// (wwwroot/uploads); em produção, trocar por storage de objetos (S3/Azure
 /// Blob) sem mudar a Application.
 /// </summary>

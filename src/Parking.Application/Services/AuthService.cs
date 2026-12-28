@@ -14,6 +14,7 @@ public class AuthService(
     IJwtTokenService jwtTokenService,
     IEmailSender emailSender,
     AppOptions appOptions,
+    AdminOptions adminOptions,
     TimeProvider timeProvider)
 {
     /// <summary>Validade do link de redefinição.</summary>
@@ -31,14 +32,45 @@ public class AuthService(
     private const string InvalidResetTokenMessage =
         "Este link de redefinição é inválido ou expirou. Solicite um novo link.";
 
+    /// <summary>
+    /// Cria a conta. Visitante (accountType omitido ou "visitor") nasce
+    /// sem aprovação nenhuma, como sempre. Dono (accountType "owner")
+    /// exige os dados do estabelecimento (ownerRequest) e nasce
+    /// "pending": só cadastra locais depois que a administração aprovar a
+    /// solicitação. OwnerRequest inválido/ausente é 400 e a conta NÃO é
+    /// criada (validação antes de qualquer gravação).
+    /// </summary>
     public async Task<AuthResponse> RegisterAsync(RegisterRequest request, CancellationToken cancellationToken = default)
     {
+        var accountType = request.AccountType?.Trim().ToLowerInvariant();
+        var wantsOwner = accountType switch
+        {
+            null or "" or "visitor" => false,
+            "owner" => true,
+            _ => throw new ValidationException(
+                $"Tipo de conta inválido: \"{request.AccountType?.Trim()}\". " +
+                "Valores válidos: \"visitor\" (visitante) ou \"owner\" " +
+                "(dono de estabelecimento)."),
+        };
+
+        // Valida a solicitação antes de criar qualquer coisa: dono sem
+        // dados válidos do estabelecimento não ganha conta pela metade.
+        var ownerRequest = wantsOwner
+            ? OwnerAccess.ValidateRequest(request.OwnerRequest,
+                "Para criar uma conta de dono, informe os dados do " +
+                "estabelecimento (nome, tipo, cidade e telefone).")
+            : default;
+
         var email = request.Email.Trim().ToLowerInvariant();
 
         if (await users.GetByEmailAsync(email, cancellationToken) is not null)
             throw new ConflictException("Já existe uma conta com este e-mail.");
 
         var user = User.Create(request.Name, email, passwordHasher.Hash(request.Password));
+        if (wantsOwner)
+            user.RequestOwnerAccess(ownerRequest.EstablishmentName,
+                ownerRequest.PlaceType, ownerRequest.City, ownerRequest.Phone,
+                timeProvider.GetUtcNow().UtcDateTime);
         await users.AddAsync(user, cancellationToken);
         await users.SaveChangesAsync(cancellationToken);
 
@@ -53,6 +85,13 @@ public class AuthService(
         // Mesma mensagem para e-mail inexistente e senha errada (não vaza qual dos dois falhou).
         if (user is null || !passwordHasher.Verify(request.Password, user.PasswordHash))
             throw new InvalidCredentialsException("E-mail ou senha inválidos.");
+
+        // Conta bloqueada pela administração não entra (só depois de
+        // conferir a senha, para não vazar o bloqueio a quem chuta e-mail).
+        if (user.IsBlocked)
+            throw new ForbiddenException(
+                "Sua conta foi bloqueada pela administração da Maré. " +
+                "Se você acha que foi um engano, fale com a equipe da Maré.");
 
         return BuildResponse(user);
     }
@@ -134,7 +173,11 @@ public class AuthService(
     private AuthResponse BuildResponse(User user)
     {
         var (token, expiresAt) = jwtTokenService.GenerateToken(user);
-        return new AuthResponse(token, expiresAt, new UserResponse(user.Id, user.Name, user.Email));
+        return new AuthResponse(token, expiresAt, new UserResponse(
+            user.Id, user.Name, user.Email, adminOptions.IsAdmin(user.Email),
+            OwnerAccess.StatusCode(user.OwnerAccessStatus),
+            OwnerAccess.CanCreatePlaces(user, adminOptions),
+            OwnerAccess.ToResponse(user)));
     }
 
     /// <summary>32 bytes de aleatoriedade criptográfica em base64url (43 caracteres).</summary>

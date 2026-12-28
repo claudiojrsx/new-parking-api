@@ -1,29 +1,61 @@
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Parking.Application.Interfaces;
 using Parking.Domain.Entities;
 
 namespace Parking.Infrastructure.Data.Seed;
 
-/// <summary>Resumo de uma execução do seed de demonstração.</summary>
-public record DemoSeedResult(bool UserCreated, int LotsCreated, int LotsAlreadyExisted,
-    int AmenitiesFilled);
+/// <summary>Resumo de uma execução do seed de demonstração (com recorte por tipo).</summary>
+public record DemoSeedResult(bool UserCreated, string DemoUserName,
+    int LotsCreated, int LotsAlreadyExisted, int AmenitiesFilled,
+    int ParkingCreated, int ParkingAlreadyExisted,
+    int BeachKiosksCreated, int BeachKiosksAlreadyExisted,
+    int BarsCreated, int BarsAlreadyExisted,
+    int EventsCreated, int ReviewsCreated,
+    int PhotosCreated, int PhotoLotsFilled,
+    int MenusCreated, int MenuItemsCreated, int CamerasCreated,
+    int CouponsCreated, int PlaceEventsCreated, int RewardsCreated = 0,
+    int ReservationsEnabledCount = 0);
 
 /// <summary>
-/// Seed de demonstração: usuário dono demo + 12 estacionamentos fictícios
-/// espalhados por Santos, para exercitar busca, mapa, fotos e "aberto agora"
-/// com volume de verdade.
+/// Seed de demonstração: usuário dono demo + 24 locais fictícios — 12
+/// estacionamentos, 6 quiosques de praia e 6 bares (nomes inventados, sem
+/// marcas reais; os endereços de exemplo ficam em bairros de Santos, mas
+/// é só dado de demonstração — o sistema é para várias cidades) — para
+/// exercitar busca, mapa, galeria de fotos e "aberto agora" com volume de
+/// verdade nos três tipos.
 ///
 /// Só roda quando chamado explicitamente (<c>--seed</c>, ver Program.cs) e
 /// só em Development. É <b>idempotente</b>: o usuário demo é localizado pelo
-/// e-mail e cada estacionamento por nome + bairro dentro da conta demo.
+/// e-mail e cada local por tipo + nome + bairro dentro da conta demo.
 /// Rodar de novo não duplica nada e <b>não sobrescreve</b> edições feitas nos
-/// exemplos (vagas, fotos, horários) — apenas completa o que estiver faltando.
+/// exemplos (vagas, fotos, horários, descrição) — apenas completa o que
+/// estiver faltando. Quem rodou o seed antigo (só os 12 estacionamentos,
+/// já com fotos/avaliações/métricas) ganha <b>só</b> os 12 locais novos,
+/// completos: as guardas de fotos, avaliações e histórico são <b>por
+/// lote</b>, então lote antigo que já tem qualquer foto/avaliação/evento
+/// fica intocado e só lote sem nada daquilo recebe o conteúdo fictício.
+/// Os exemplos nascem <b>sem CEP</b> (<c>postalCode: null</c>) de
+/// propósito: os endereços são fictícios e inventar um CEP plausível
+/// poderia apontar para um endereço real de outra pessoa; o dono
+/// preenche o CEP de verdade ao cadastrar/editar.
 /// </summary>
-public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher)
+public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
+    IPhotoStorage photoStorage)
 {
-    public const string DemoName = "Estacionamentos de Exemplo";
+    public const string DemoName = "Locais de Exemplo";
     public const string DemoEmail = "demo@parking.local";
     public const string DemoPassword = "Parking123!";
+
+    /// <summary>Nome da câmera pública de demonstração do seed.</summary>
+    public const string DemoCameraName = "Câmera de demonstração";
+    /// <summary>
+    /// Stream HLS de teste público da Mux (CORS liberado), usado na
+    /// câmera de demonstração: vídeo de exemplo, não é câmera de verdade.
+    /// </summary>
+    public const string DemoCameraStreamUrl =
+        "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8";
 
     public async Task<DemoSeedResult> SeedAsync(CancellationToken cancellationToken = default)
     {
@@ -34,21 +66,30 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher)
             user = User.Create(DemoName, DemoEmail, passwordHasher.Hash(DemoPassword));
             db.Users.Add(user);
         }
+        // Conta demo é dona aprovada (senão a trava de criação barraria
+        // gerenciar os exemplos); idempotente se ela já existia.
+        user.ApproveOwnerAccessAsDemoSeed();
 
-        // Chave de idempotência dos exemplos: nome + bairro, dentro da conta demo.
+        // Chave de idempotência dos exemplos: tipo + nome + bairro, dentro
+        // da conta demo. Os estacionamentos do seed antigo têm Type
+        // "parking" (default da migration) e continuam casando.
         var existingByKey = (await db.ParkingLots
+                .Include(p => p.Photos)
                 .Where(p => p.OwnerId == user.Id)
                 .ToListAsync(cancellationToken))
-            .ToDictionary(p => Key(p.Name, p.Neighborhood));
+            .ToDictionary(p => Key(p.Type, p.Name, p.Neighborhood));
 
-        var created = 0;
-        var alreadyExisted = 0;
+        var createdByType = new Dictionary<PlaceType, int>();
+        var existingByType = new Dictionary<PlaceType, int>();
         var amenitiesFilled = 0;
-        foreach (var spec in DemoLots)
+        var demoLots = new List<(ParkingLot Lot, DemoLot Spec, int Index)>();
+        for (var index = 0; index < DemoLots.Length; index++)
         {
-            if (existingByKey.TryGetValue(Key(spec.Name, spec.Neighborhood), out var existing))
+            var spec = DemoLots[index];
+            if (existingByKey.TryGetValue(Key(spec.Type, spec.Name, spec.Neighborhood),
+                    out var existing))
             {
-                alreadyExisted++;
+                existingByType[spec.Type] = existingByType.GetValueOrDefault(spec.Type) + 1;
                 // Exemplo criado antes das comodidades existir: preenche as
                 // do seed só se estiver sem nenhuma. Se já tiver alguma
                 // (edição do dono), não mexe.
@@ -57,30 +98,1053 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher)
                     existing.SetAmenities(spec.Amenities);
                     amenitiesFilled++;
                 }
+                demoLots.Add((existing, spec, index));
                 continue;
             }
 
-            var lot = ParkingLot.Create(user.Id, spec.Name, spec.Address, spec.Neighborhood,
-                spec.Latitude, spec.Longitude, phone: null, whatsApp: null, openingHours: null);
+            var lot = ParkingLot.Create(user.Id, spec.Type, spec.Name, spec.Address,
+                spec.Neighborhood, spec.Latitude, spec.Longitude, phone: null,
+                whatsApp: null, openingHours: null);
+            // Quiosque/bar: tabela e vagas nascem zeradas (registros
+            // internos sem significado; o que vale é faixa + movimento).
             lot.AttachPriceTable(PriceTable.Create(lot.Id, spec.FirstHour, spec.AdditionalHour,
                 spec.DailyRate, spec.MonthlyRate));
             lot.AttachAvailability(Availability.Create(lot.Id, spec.TotalSpots, spec.AvailableSpots));
             lot.SetAmenities(spec.Amenities);
+            lot.SetDescription(spec.Description);
+            lot.SetPriceLevel(spec.PriceLevel);
+            // Movimento fictício carimbado há alguns minutos (variando por
+            // lote), como se o dono tivesse acabado de informar.
+            lot.SetLiveStatus(spec.LiveStatus,
+                DateTime.UtcNow.AddMinutes(-(12 + index * 7)));
+            lot.SetTags(spec.Tags);
             if (spec.Hours is not null)
                 lot.SetWeeklyHours(spec.Hours(lot.Id));
 
             // Grafo novo inteiro (dono já rastreado ou novo): Add marca tudo
             // como Added, inclusive preços, vagas e horários.
             db.ParkingLots.Add(lot);
+            demoLots.Add((lot, spec, index));
+            createdByType[spec.Type] = createdByType.GetValueOrDefault(spec.Type) + 1;
+        }
+
+        // Exemplos nascem aprovados (fictícios, precisam aparecer na
+        // busca para testar); idempotente para quem já tinha o seed.
+        foreach (var (demoLot, _, _) in demoLots)
+            demoLot.ApproveAsDemoSeed();
+
+        var created = createdByType.Values.Sum();
+        var alreadyExisted = existingByType.Values.Sum();
+
+        await db.SaveChangesAsync(cancellationToken);
+
+        // Câmeras de demonstração: uma pública num estacionamento de
+        // exemplo e uma num quiosque de exemplo (stream HLS de teste da
+        // Mux), só onde o local ainda não tiver câmera nenhuma. Vem antes
+        // do histórico para os eventos cameraView nascerem só onde há
+        // câmera pública de verdade.
+        var camerasCreated = await SeedDemoCamerasAsync(demoLots, cancellationToken);
+
+        // Campanhas de cupom de exemplo: uma num estacionamento, uma num
+        // quiosque e uma num bar, só onde o local ainda não tiver campanha
+        // nenhuma. Sem cupom pego fictício: código de exemplo poluindo a
+        // base não ajuda ninguém — quem testar pega o dele de verdade.
+        var couponsCreated = await SeedDemoCouponsAsync(demoLots, cancellationToken);
+
+        // Recompensa de fidelidade de exemplo: uma campanha com custo de
+        // 50 pontos num local de exemplo que ainda não tenha recompensa
+        // nenhuma. Sem ponto fictício para ninguém e sem aviso da
+        // central: seed não gera notificação nem saldo.
+        var rewardsCreated = await SeedDemoRewardAsync(demoLots, cancellationToken);
+
+        // Reservas de mesa/vaga de exemplo: ligadas em 2 estacionamentos,
+        // 2 quiosques e 2 bares (capacidades 10/8/6), só onde ainda
+        // estiver desligado. Sem reserva fictícia e sem aviso: quem
+        // testar pede a dele de verdade com outra conta.
+        var reservationsEnabled = await SeedDemoReservationsAsync(
+            demoLots, cancellationToken);
+
+        // Agenda de eventos de exemplo nos quiosques/bares (e uma
+        // promoção num estacionamento), só onde o local ainda não tiver
+        // NENHUM evento. Sem aviso da central: seed não gera notificação.
+        var placeEventsCreated = await SeedDemoPlaceEventsAsync(demoLots, cancellationToken);
+
+        // Histórico de métricas dos exemplos, POR LOTE: só gera para lote
+        // demo que ainda não tem NENHUM evento. É o que permite a quem já
+        // tinha os 12 estacionamentos com histórico ganhar os quiosques/
+        // bares novos já com métricas, sem regenerar (nem duplicar) o
+        // histórico dos antigos nem apagar evento real registrado depois.
+        var demoLotIds = demoLots.Select(d => d.Lot.Id).ToList();
+        var lotsWithEvents = (await db.ParkingLotEvents
+                .Where(e => demoLotIds.Contains(e.ParkingLotId))
+                .Select(e => e.ParkingLotId)
+                .Distinct()
+                .ToListAsync(cancellationToken))
+            .ToHashSet();
+        var lotsWithoutEvents = demoLots
+            .Where(d => !lotsWithEvents.Contains(d.Lot.Id))
+            .ToList();
+        var eventsCreated = 0;
+        if (lotsWithoutEvents.Count > 0)
+        {
+            var lotsWithPublicCamera = (await db.PlaceCameras
+                    .Where(c => demoLotIds.Contains(c.ParkingLotId) && c.IsPublic)
+                    .Select(c => c.ParkingLotId)
+                    .Distinct()
+                    .ToListAsync(cancellationToken))
+                .ToHashSet();
+            var historical = GenerateHistoricalEvents(lotsWithoutEvents,
+                lotsWithPublicCamera);
+            db.ParkingLotEvents.AddRange(historical);
+            await db.SaveChangesAsync(cancellationToken);
+            eventsCreated = historical.Count;
+        }
+
+        // Avaliações fictícias dos exemplos: mesmo critério por lote do
+        // histórico — só gera para lote demo sem NENHUMA avaliação. Rodar
+        // de novo não duplica nem apaga avaliação real.
+        var lotsWithReviews = (await db.Reviews
+                .Where(r => demoLotIds.Contains(r.ParkingLotId))
+                .Select(r => r.ParkingLotId)
+                .Distinct()
+                .ToListAsync(cancellationToken))
+            .ToHashSet();
+        var lotsWithoutReviews = demoLots
+            .Where(d => !lotsWithReviews.Contains(d.Lot.Id))
+            .ToList();
+        var reviewsCreated = 0;
+        if (lotsWithoutReviews.Count > 0)
+        {
+            var demoReviews = GenerateDemoReviews(lotsWithoutReviews);
+            db.Reviews.AddRange(demoReviews);
+            await db.SaveChangesAsync(cancellationToken);
+            reviewsCreated = demoReviews.Count;
+        }
+
+        // Galeria de fotos dos exemplos: imagens abstratas no tema,
+        // embutidas no assembly (Data/Seed/Assets) e copiadas para os
+        // uploads pelo mesmo IPhotoStorage do upload real. Só preenche
+        // lote SEM nenhuma foto e sem capa: rodar de novo não duplica nem
+        // mexe em foto real que o dono tenha colocado nos exemplos. Lote
+        // com capa legada (PhotoUrl sem galeria) só ganha o registro da
+        // capa na galeria, sem foto de exemplo por cima.
+        var (photosCreated, photoLotsFilled) =
+            await SeedDemoPhotosAsync(demoLots, cancellationToken);
+
+        // Cardápios fictícios dos quiosques/bares de exemplo: mesmo
+        // critério por lote — só gera onde ainda não houver categoria
+        // nenhuma. Cardápio já montado/editado (mesmo que só uma
+        // categoria vazia criada pelo dono) fica intocado.
+        var (menusCreated, menuItemsCreated) =
+            await SeedDemoMenusAsync(demoLots, cancellationToken);
+
+        return new DemoSeedResult(userCreated, user.Name, created, alreadyExisted,
+            amenitiesFilled,
+            createdByType.GetValueOrDefault(PlaceType.Parking),
+            existingByType.GetValueOrDefault(PlaceType.Parking),
+            createdByType.GetValueOrDefault(PlaceType.BeachKiosk),
+            existingByType.GetValueOrDefault(PlaceType.BeachKiosk),
+            createdByType.GetValueOrDefault(PlaceType.Bar),
+            existingByType.GetValueOrDefault(PlaceType.Bar),
+            eventsCreated, reviewsCreated, photosCreated, photoLotsFilled,
+            menusCreated, menuItemsCreated, camerasCreated, couponsCreated,
+            placeEventsCreated, rewardsCreated, reservationsEnabled);
+    }
+
+    /// <summary>
+    /// Câmera pública de demonstração em dois exemplos: o primeiro
+    /// estacionamento e o primeiro quiosque da lista, com o stream HLS
+    /// de teste público da Mux (<see cref="DemoCameraStreamUrl"/>, CORS
+    /// liberado — vídeo de exemplo, não é câmera de verdade) e o aceite
+    /// carimbado. Idempotente por lote: só cria onde o local ainda não
+    /// tiver NENHUMA câmera — câmera real ou editada nunca é tocada, e
+    /// rodar de novo não duplica.
+    /// </summary>
+    private async Task<int> SeedDemoCamerasAsync(
+        IReadOnlyList<(ParkingLot Lot, DemoLot Spec, int Index)> demoLots,
+        CancellationToken cancellationToken)
+    {
+        var targets = new[]
+            {
+                demoLots.FirstOrDefault(d => d.Spec.Type == PlaceType.Parking),
+                demoLots.FirstOrDefault(d => d.Spec.Type == PlaceType.BeachKiosk),
+            }
+            .Where(d => d.Lot is not null)
+            .Select(d => d.Lot)
+            .ToList();
+        if (targets.Count == 0)
+            return 0;
+
+        var targetIds = targets.Select(lot => lot.Id).ToList();
+        var lotsWithCamera = (await db.PlaceCameras
+                .Where(c => targetIds.Contains(c.ParkingLotId))
+                .Select(c => c.ParkingLotId)
+                .Distinct()
+                .ToListAsync(cancellationToken))
+            .ToHashSet();
+
+        var now = DateTime.UtcNow;
+        var created = 0;
+        foreach (var lot in targets)
+        {
+            if (lotsWithCamera.Contains(lot.Id))
+                continue;
+            // Via DbSet: câmera nova com Id já preenchido adicionada só
+            // pela navegação viraria Modified (UPDATE em vez de INSERT).
+            db.PlaceCameras.Add(PlaceCamera.Create(lot.Id, DemoCameraName,
+                DemoCameraStreamUrl, PlaceCameraKind.Hls, isPublic: true,
+                sortOrder: 0, consentAcceptedAtUtc: now, now));
             created++;
         }
 
-        await db.SaveChangesAsync(cancellationToken);
-        return new DemoSeedResult(userCreated, created, alreadyExisted, amenitiesFilled);
+        if (created > 0)
+            await db.SaveChangesAsync(cancellationToken);
+        return created;
     }
 
-    private static string Key(string name, string? neighborhood) =>
-        $"{name.Trim().ToLowerInvariant()}|{neighborhood?.Trim().ToLowerInvariant()}";
+    /// <summary>
+    /// Campanhas de cupom de exemplo em três locais: o primeiro
+    /// estacionamento ("10% na primeira hora"), o primeiro quiosque
+    /// ("Caipirinha em dobro") e o primeiro bar ("Porção grátis acima de
+    /// R$ 80"), ativas e válidas por 60 dias a partir da primeira execução
+    /// do seed. Idempotente por lote: só cria onde o local ainda não tiver
+    /// NENHUMA campanha — campanha real ou editada nunca é tocada, rodar de
+    /// novo não duplica nem renova a validade, e nenhum cupom pego
+    /// fictício é gerado.
+    /// </summary>
+    private async Task<int> SeedDemoCouponsAsync(
+        IReadOnlyList<(ParkingLot Lot, DemoLot Spec, int Index)> demoLots,
+        CancellationToken cancellationToken)
+    {
+        var targets = new (ParkingLot? Lot, string Title, string Description, int UsageLimit)[]
+        {
+            (demoLots.FirstOrDefault(d => d.Spec.Type == PlaceType.Parking).Lot,
+                "10% na primeira hora",
+                "Mostre o código na saída e ganhe 10% de desconto na primeira hora. " +
+                "Um cupom por veículo, não acumulativo com outras promoções.", 100),
+            (demoLots.FirstOrDefault(d => d.Spec.Type == PlaceType.BeachKiosk).Lot,
+                "Caipirinha em dobro",
+                "Peça uma caipirinha e a segunda é por conta da casa. " +
+                "Válido para consumo no quiosque, um cupom por mesa.", 50),
+            (demoLots.FirstOrDefault(d => d.Spec.Type == PlaceType.Bar).Lot,
+                "Porção grátis acima de R$ 80",
+                "Em contas acima de R$ 80, uma porção da casa é grátis. " +
+                "Mostre o código ao fechar a conta, um cupom por mesa.", 50),
+        };
+        var targetIds = targets
+            .Where(t => t.Lot is not null)
+            .Select(t => t.Lot!.Id)
+            .ToList();
+        if (targetIds.Count == 0)
+            return 0;
+
+        var lotsWithCampaign = (await db.CouponCampaigns
+                .Where(c => targetIds.Contains(c.ParkingLotId))
+                .Select(c => c.ParkingLotId)
+                .Distinct()
+                .ToListAsync(cancellationToken))
+            .ToHashSet();
+
+        var now = DateTime.UtcNow;
+        var created = 0;
+        foreach (var (lot, title, description, usageLimit) in targets)
+        {
+            if (lot is null || lotsWithCampaign.Contains(lot.Id))
+                continue;
+            // Via DbSet: campanha nova com Id já preenchido adicionada só
+            // pela navegação viraria Modified (UPDATE em vez de INSERT).
+            db.CouponCampaigns.Add(CouponCampaign.Create(lot.Id, title, description,
+                startsAtUtc: null, endsAtUtc: now.AddDays(60), usageLimit,
+                isActive: true, now));
+            created++;
+        }
+
+        if (created > 0)
+            await db.SaveChangesAsync(cancellationToken);
+        return created;
+    }
+
+    /// <summary>
+    /// Recompensa de fidelidade de exemplo: uma campanha com custo de
+    /// 50 pontos no primeiro estacionamento de exemplo, ativa e válida
+    /// por 60 dias a partir da primeira execução. Idempotente: só cria
+    /// se NENHUM local de exemplo tiver campanha-recompensa ainda (se o
+    /// dono já criou a dele num exemplo, o seed não cria outra; rodar
+    /// de novo não duplica nem renova a validade). Nenhum ponto
+    /// fictício é creditado e nenhum aviso da central é gerado — quem
+    /// testar ganha pontos de verdade usando cupom vinculado.
+    /// </summary>
+    private async Task<int> SeedDemoRewardAsync(
+        IReadOnlyList<(ParkingLot Lot, DemoLot Spec, int Index)> demoLots,
+        CancellationToken cancellationToken)
+    {
+        var demoLotIds = demoLots.Select(d => d.Lot.Id).ToList();
+        var alreadyHasReward = await db.CouponCampaigns.AnyAsync(
+            c => demoLotIds.Contains(c.ParkingLotId) && c.PointsCost != null,
+            cancellationToken);
+        if (alreadyHasReward)
+            return 0;
+
+        var target = demoLots
+            .FirstOrDefault(d => d.Spec.Type == PlaceType.Parking).Lot
+            ?? demoLots.FirstOrDefault().Lot;
+        if (target is null)
+            return 0;
+
+        var now = DateTime.UtcNow;
+        // Via DbSet: campanha nova com Id já preenchido adicionada só
+        // pela navegação viraria Modified (UPDATE em vez de INSERT).
+        db.CouponCampaigns.Add(CouponCampaign.Create(target.Id,
+            "Recompensa de fidelidade (exemplo)",
+            "Troque 50 pontos de fidelidade por esta recompensa de exemplo. " +
+            "Você ganha 10 pontos cada vez que um cupom vinculado à sua " +
+            "conta é validado no local.",
+            startsAtUtc: null, endsAtUtc: now.AddDays(60), usageLimit: 50,
+            isActive: true, now, pointsCost: 50));
+        await db.SaveChangesAsync(cancellationToken);
+        return 1;
+    }
+
+    /// <summary>
+    /// Reservas de mesa/vaga de exemplo: liga as reservas nos dois
+    /// primeiros estacionamentos (capacidade 10 vagas), dois primeiros
+    /// quiosques (8 mesas) e dois primeiros bares (6 mesas) da lista,
+    /// só onde ainda estiver desligado — local já ligado (pelo seed
+    /// anterior ou pelo dono, com a capacidade que ele escolheu) fica
+    /// intocado, então rodar de novo não muda nada. Nenhuma reserva
+    /// fictícia é criada e nenhum aviso da central é gerado.
+    /// </summary>
+    private async Task<int> SeedDemoReservationsAsync(
+        IReadOnlyList<(ParkingLot Lot, DemoLot Spec, int Index)> demoLots,
+        CancellationToken cancellationToken)
+    {
+        var targets = demoLots
+            .GroupBy(d => d.Spec.Type)
+            .SelectMany(group => group.Take(2))
+            .ToList();
+        var enabled = 0;
+        foreach (var (lot, spec, _) in targets)
+        {
+            if (lot.ReservationsEnabled)
+                continue;
+            var capacity = spec.Type switch
+            {
+                PlaceType.Parking => 10,
+                PlaceType.BeachKiosk => 8,
+                _ => 6,
+            };
+            lot.SetReservationSettings(enabled: true, capacity);
+            enabled++;
+        }
+
+        if (enabled > 0)
+            await db.SaveChangesAsync(cancellationToken);
+        return enabled;
+    }
+
+    /// <summary>
+    /// Agenda de eventos de exemplo: cada quiosque/bar ganha dois
+    /// semanais (happy hour de sexta, música de sábado, feijoada de
+    /// domingo, jogo na TV...) e um único com data relativa ao dia do
+    /// seed (hoje, amanhã ou no próximo sábado, girando por local) —
+    /// assim uma base semeada do zero sempre tem "acontecendo hoje" na
+    /// demo. O primeiro estacionamento ganha uma promoção semanal de
+    /// sábado. Idempotente por lote: só cria onde o local ainda não
+    /// tiver NENHUM evento — agenda real ou editada nunca é tocada,
+    /// rodar de novo não duplica e evento único vencido NÃO é renovado
+    /// (os semanais garantem a agenda viva para sempre). Nenhum aviso
+    /// da central de alertas é gerado pelo seed.
+    /// </summary>
+    private async Task<int> SeedDemoPlaceEventsAsync(
+        IReadOnlyList<(ParkingLot Lot, DemoLot Spec, int Index)> demoLots,
+        CancellationToken cancellationToken)
+    {
+        var targets = demoLots
+            .Where(d => d.Spec.Type != PlaceType.Parking)
+            .Concat(demoLots
+                .Where(d => d.Spec.Type == PlaceType.Parking).Take(1))
+            .ToList();
+        if (targets.Count == 0)
+            return 0;
+
+        var targetIds = targets.Select(d => d.Lot.Id).ToList();
+        var lotsWithEvent = (await db.PlaceEvents
+                .Where(e => targetIds.Contains(e.ParkingLotId))
+                .Select(e => e.ParkingLotId)
+                .Distinct()
+                .ToListAsync(cancellationToken))
+            .ToHashSet();
+
+        var saoPaulo = TimeZoneInfo.FindSystemTimeZoneById("America/Sao_Paulo");
+        var todaySp = DateOnly.FromDateTime(
+            TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, saoPaulo).DateTime);
+        var now = DateTime.UtcNow;
+        var created = 0;
+        var positionByType = new Dictionary<PlaceType, int>();
+        foreach (var (lot, spec, _) in targets)
+        {
+            var position = positionByType.GetValueOrDefault(spec.Type);
+            positionByType[spec.Type] = position + 1;
+            if (lotsWithEvent.Contains(lot.Id))
+                continue;
+
+            foreach (var placeEvent in DemoPlaceEvents(lot.Id, spec.Type, position,
+                         todaySp, now))
+            {
+                // Via DbSet: evento novo com Id já preenchido adicionado
+                // só pela navegação viraria Modified (UPDATE em vez de
+                // INSERT).
+                db.PlaceEvents.Add(placeEvent);
+                created++;
+            }
+        }
+
+        if (created > 0)
+            await db.SaveChangesAsync(cancellationToken);
+        return created;
+    }
+
+    /// <summary>Eventos fictícios de um exemplo, variando pela posição no tipo.</summary>
+    private static IEnumerable<PlaceEvent> DemoPlaceEvents(Guid lotId, PlaceType type,
+        int position, DateOnly todaySp, DateTime nowUtc)
+    {
+        PlaceEvent Weekly(string title, PlaceEventCategory category,
+            string description, DayOfWeek weekday, string start, string end) =>
+            PlaceEvent.Create(lotId, title, category, description,
+                PlaceEventRecurrence.Weekly, eventDate: null, weekday,
+                TimeOnly.Parse(start), TimeOnly.Parse(end),
+                isActive: true, nowUtc);
+
+        PlaceEvent OneOff(string title, PlaceEventCategory category,
+            string description, DateOnly date, string start, string end) =>
+            PlaceEvent.Create(lotId, title, category, description,
+                PlaceEventRecurrence.None, date, weekday: null,
+                TimeOnly.Parse(start), TimeOnly.Parse(end),
+                isActive: true, nowUtc);
+
+        // Único relativo ao seed: hoje / amanhã / próximo sábado girando
+        // por local — sempre há "hoje" numa base semeada do zero.
+        var oneOffDate = (position % 3) switch
+        {
+            0 => todaySp,
+            1 => todaySp.AddDays(1),
+            _ => NextWeekday(todaySp, DayOfWeek.Saturday),
+        };
+
+        if (type == PlaceType.Parking)
+        {
+            yield return Weekly("Diária promocional de sábado",
+                PlaceEventCategory.Promotion,
+                "Todo sábado, diária com preço promocional para quem chega " +
+                "até as 10h. Válido enquanto houver vaga.",
+                DayOfWeek.Saturday, "08:00", "20:00");
+            yield break;
+        }
+
+        if (type == PlaceType.BeachKiosk)
+        {
+            // Dois semanais por quiosque, girando o cardápio da agenda.
+            var weekly = (position % 3) switch
+            {
+                0 => new[]
+                {
+                    Weekly("Música ao vivo pé na areia", PlaceEventCategory.LiveMusic,
+                        "Samba e MPB ao vivo com os pés na areia, sem couvert.",
+                        DayOfWeek.Saturday, "12:00", "16:00"),
+                    Weekly("Feijoada de domingo", PlaceEventCategory.Feijoada,
+                        "Feijoada completa servida na mesa, com couve, laranja " +
+                        "e farofa crocante.",
+                        DayOfWeek.Sunday, "11:30", "15:00"),
+                },
+                1 => new[]
+                {
+                    Weekly("Happy hour do pôr do sol", PlaceEventCategory.HappyHour,
+                        "Caipirinha e cerveja com preço de happy hour para " +
+                        "fechar o dia de praia.",
+                        DayOfWeek.Friday, "17:00", "20:00"),
+                    Weekly("Jogo na TV do quiosque", PlaceEventCategory.SportsTv,
+                        "Os principais jogos do fim de semana na TV do quiosque, " +
+                        "com porções para compartilhar.",
+                        DayOfWeek.Saturday, "16:00", "18:00"),
+                },
+                _ => new[]
+                {
+                    Weekly("Feijoada de sábado", PlaceEventCategory.Feijoada,
+                        "Feijoada caprichada todo sábado, com caipirinha de " +
+                        "limão para acompanhar.",
+                        DayOfWeek.Saturday, "11:30", "15:00"),
+                    Weekly("Som acústico de domingo", PlaceEventCategory.LiveMusic,
+                        "Voz e violão no almoço de domingo, repertório de " +
+                        "clássicos da MPB.",
+                        DayOfWeek.Sunday, "12:00", "15:00"),
+                },
+            };
+            foreach (var placeEvent in weekly)
+                yield return placeEvent;
+            yield return OneOff("Pôr do sol com DJ convidado",
+                PlaceEventCategory.Party,
+                "DJ convidado tocando do fim da tarde até o anoitecer, " +
+                "na areia em frente ao quiosque.",
+                oneOffDate, "17:00", "21:00");
+            yield break;
+        }
+
+        // Bares: happy hour de sexta sempre, mais um semanal girando.
+        yield return Weekly("Happy hour de sexta", PlaceEventCategory.HappyHour,
+            "Chope e drinks clássicos com preço de happy hour para abrir " +
+            "o fim de semana.",
+            DayOfWeek.Friday, "18:00", "21:00");
+        yield return (position % 3) switch
+        {
+            0 => Weekly("Rock ao vivo no sábado", PlaceEventCategory.LiveMusic,
+                "Banda da casa com clássicos do rock nacional e internacional, " +
+                "sem couvert até as 21h.",
+                DayOfWeek.Saturday, "20:00", "23:30"),
+            1 => Weekly("Jogo na TV de quarta", PlaceEventCategory.SportsTv,
+                "Futebol na TV toda quarta à noite, com porções e chope " +
+                "gelado para a torcida.",
+                DayOfWeek.Wednesday, "21:30", "23:30"),
+            _ => Weekly("Noite de sábado até tarde", PlaceEventCategory.Party,
+                "Pista aberta com DJ residente virando a madrugada de sábado.",
+                DayOfWeek.Saturday, "22:00", "02:00"),
+        };
+        yield return OneOff("Show especial da casa", PlaceEventCategory.LiveMusic,
+            "Apresentação especial com convidados da casa — chegue cedo " +
+            "para garantir mesa.",
+            oneOffDate, "20:00", "23:00");
+    }
+
+    /// <summary>Próxima data (hoje inclusive) com o dia da semana pedido.</summary>
+    private static DateOnly NextWeekday(DateOnly from, DayOfWeek weekday)
+    {
+        var offset = ((int)weekday - (int)from.DayOfWeek + 7) % 7;
+        return from.AddDays(offset);
+    }
+
+    /// <summary>
+    /// Galeria fictícia dos exemplos: 3–5 imagens abstratas elegantes no
+    /// tema (gradientes azul-petróleo/champanhe, geradas localmente e
+    /// embutidas em Data/Seed/Assets — sem foto de banco de imagem nem URL
+    /// externa), combinadas de forma variada por lote. Idempotente: lote
+    /// que já tem qualquer foto (ou capa) fica como está.
+    /// </summary>
+    private async Task<(int PhotosCreated, int LotsFilled)> SeedDemoPhotosAsync(
+        IReadOnlyList<(ParkingLot Lot, DemoLot Spec, int Index)> demoLots,
+        CancellationToken cancellationToken)
+    {
+        var assets = LoadSeedPhotoAssets();
+        if (assets.Count == 0)
+            return (0, 0);
+
+        var photosCreated = 0;
+        var lotsFilled = 0;
+        foreach (var (lot, _, index) in demoLots)
+        {
+            if (lot.Photos.Count > 0)
+                continue;
+
+            if (lot.PhotoUrl is not null)
+            {
+                // Capa legada: incorpora como primeira foto da galeria,
+                // sem adicionar imagem de exemplo por cima de foto real.
+                var cover = ParkingLotPhoto.Create(lot.Id, lot.PhotoUrl, 0, DateTime.UtcNow);
+                lot.Photos.Add(cover);
+                db.ParkingLotPhotos.Add(cover);
+                continue;
+            }
+
+            var count = 3 + index % 3; // 3, 4 ou 5 fotos, variando por lote
+            var start = index * 3 % assets.Count;
+            var newPhotos = new List<ParkingLotPhoto>();
+            for (var i = 0; i < count; i++)
+            {
+                var asset = assets[(start + i) % assets.Count];
+                await using var content = new MemoryStream(asset);
+                var url = await photoStorage.SaveAsync(lot.Id, content, ".jpg",
+                    cancellationToken);
+                newPhotos.Add(ParkingLotPhoto.Create(lot.Id, url, i, DateTime.UtcNow));
+            }
+
+            foreach (var photo in newPhotos)
+                lot.Photos.Add(photo);
+            db.ParkingLotPhotos.AddRange(newPhotos);
+            lot.SyncCoverFromGallery();
+            photosCreated += newPhotos.Count;
+            lotsFilled++;
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
+        return (photosCreated, lotsFilled);
+    }
+
+    /// <summary>
+    /// Cardápio fictício completo dos quiosques/bares de exemplo
+    /// (<see cref="DemoMenus"/>): categorias típicas do perfil, itens com
+    /// nomes/descrições/preços plausíveis, destaques, um esgotado em
+    /// alguns e fotos abstratas no tema (mesmos assets embutidos da
+    /// galeria, copiados pelo IPhotoStorage) em parte dos itens.
+    /// Idempotente por lote: só gera onde ainda não houver NENHUMA
+    /// categoria — cardápio real ou editado nunca é tocado, e rodar de
+    /// novo não duplica.
+    /// </summary>
+    private async Task<(int MenusCreated, int ItemsCreated)> SeedDemoMenusAsync(
+        IReadOnlyList<(ParkingLot Lot, DemoLot Spec, int Index)> demoLots,
+        CancellationToken cancellationToken)
+    {
+        var menuLots = demoLots
+            .Where(d => d.Spec.Type != PlaceType.Parking)
+            .ToList();
+        if (menuLots.Count == 0)
+            return (0, 0);
+
+        var menuLotIds = menuLots.Select(d => d.Lot.Id).ToList();
+        var lotsWithMenu = (await db.MenuCategories
+                .Where(c => menuLotIds.Contains(c.ParkingLotId))
+                .Select(c => c.ParkingLotId)
+                .Distinct()
+                .ToListAsync(cancellationToken))
+            .ToHashSet();
+
+        var assets = LoadSeedPhotoAssets();
+        var menusCreated = 0;
+        var itemsCreated = 0;
+        foreach (var (lot, spec, index) in menuLots)
+        {
+            if (lotsWithMenu.Contains(lot.Id)
+                || !DemoMenus.ByLotName.TryGetValue(spec.Name, out var menuSpec))
+                continue;
+
+            var categories = new List<MenuCategory>();
+            var items = new List<MenuItem>();
+            var photoIndex = index * 2;
+            for (var categoryOrder = 0; categoryOrder < menuSpec.Length; categoryOrder++)
+            {
+                var categorySpec = menuSpec[categoryOrder];
+                var category = MenuCategory.Create(lot.Id, categorySpec.Name,
+                    categoryOrder, DateTime.UtcNow);
+                categories.Add(category);
+
+                for (var itemOrder = 0; itemOrder < categorySpec.Items.Length; itemOrder++)
+                {
+                    var itemSpec = categorySpec.Items[itemOrder];
+                    var item = MenuItem.Create(category.Id, lot.Id, itemSpec.Name,
+                        itemSpec.Description, itemSpec.Price, itemSpec.Available,
+                        itemSpec.Featured, itemOrder, DateTime.UtcNow);
+                    if (itemSpec.Photo && assets.Count > 0)
+                    {
+                        var asset = assets[photoIndex++ % assets.Count];
+                        await using var content = new MemoryStream(asset);
+                        var url = await photoStorage.SaveAsync(lot.Id, content, ".jpg",
+                            cancellationToken);
+                        item.SetPhoto(url, DateTime.UtcNow);
+                    }
+                    items.Add(item);
+                }
+            }
+
+            // Via DbSet/AddRange: categoria/item novos com Id já
+            // preenchido adicionados só pela navegação virariam Modified.
+            db.MenuCategories.AddRange(categories);
+            db.MenuItems.AddRange(items);
+            menusCreated++;
+            itemsCreated += items.Count;
+        }
+
+        if (menusCreated > 0)
+            await db.SaveChangesAsync(cancellationToken);
+        return (menusCreated, itemsCreated);
+    }
+
+    /// <summary>Imagens de exemplo embutidas no assembly, em ordem de nome.</summary>
+    private static List<byte[]> LoadSeedPhotoAssets()
+    {
+        var assembly = typeof(DemoDataSeeder).Assembly;
+        var names = assembly.GetManifestResourceNames()
+            .Where(name => name.Contains(".Data.Seed.Assets.", StringComparison.Ordinal)
+                           && name.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(name => name, StringComparer.Ordinal)
+            .ToList();
+
+        var assets = new List<byte[]>();
+        foreach (var name in names)
+        {
+            using var stream = assembly.GetManifestResourceStream(name);
+            if (stream is null)
+                continue;
+            using var buffer = new MemoryStream();
+            stream.CopyTo(buffer);
+            assets.Add(buffer.ToArray());
+        }
+        return assets;
+    }
+
+    /// <summary>
+    /// Eventos fictícios dos últimos 30 dias para os exemplos dados, com
+    /// funil coerente (impressões &gt; detalhes &gt; cliques): fim de
+    /// semana mais forte nos bairros de praia, nos quiosques e nos bares
+    /// (mais fraco no estacionamento do Centro). É dado de demonstração
+    /// para o painel de métricas nascer com vida — o gerador é
+    /// determinístico por lote (mesma semente, mesmo histórico), então
+    /// gerar só para os lotes novos não muda o histórico dos antigos.
+    /// </summary>
+    private static List<ParkingLotEvent> GenerateHistoricalEvents(
+        IReadOnlyList<(ParkingLot Lot, DemoLot Spec, int Index)> demoLots,
+        IReadOnlySet<Guid> lotsWithPublicCamera)
+    {
+        var saoPaulo = TimeZoneInfo.FindSystemTimeZoneById("America/Sao_Paulo");
+        var todaySp = DateOnly.FromDateTime(
+            TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, saoPaulo).DateTime);
+        var beachNeighborhoods = new HashSet<string>
+            { "Gonzaga", "Boqueirão", "Ponta da Praia", "Aparecida", "Embaré", "José Menino" };
+
+        var events = new List<ParkingLotEvent>();
+        foreach (var (lot, spec, index) in demoLots)
+        {
+            var random = new Random(20261224 + index * 7919);
+            // Movimento base diário varia por lote (posição/preço fictícios).
+            var baseImpressions = 14 + random.Next(0, 30);
+
+            for (var daysAgo = 29; daysAgo >= 0; daysAgo--)
+            {
+                var date = todaySp.AddDays(-daysAgo);
+                var weekend = date.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday;
+                var factor = spec.Type switch
+                {
+                    // Quiosque vive de fim de semana de praia; bar, da
+                    // noite de sexta/sábado (aqui, sábado/domingo).
+                    PlaceType.BeachKiosk => weekend ? 2.2 : 1.0,
+                    PlaceType.Bar => weekend ? 2.0 : 0.85,
+                    _ => weekend
+                        ? beachNeighborhoods.Contains(spec.Neighborhood) ? 1.9
+                            : spec.Neighborhood == "Centro" ? 0.35 : 0.9
+                        : 1.0,
+                };
+                // Leve tendência de crescimento ao longo do mês.
+                factor *= 0.8 + (29 - daysAgo) * 0.012;
+
+                var impressions = Math.Max(0, (int)Math.Round(
+                    baseImpressions * factor * (0.65 + random.NextDouble() * 0.7)));
+                var detailViews = (int)Math.Round(impressions * (0.22 + random.NextDouble() * 0.18));
+                var directions = (int)Math.Round(detailViews * (0.25 + random.NextDouble() * 0.2));
+                var whatsApp = (int)Math.Round(detailViews * (0.12 + random.NextDouble() * 0.14));
+                var calls = (int)Math.Round(detailViews * (0.04 + random.NextDouble() * 0.06));
+                var shares = (int)Math.Round(detailViews * (0.02 + random.NextDouble() * 0.05));
+                var favorites = (int)Math.Round(detailViews * (0.03 + random.NextDouble() * 0.06));
+
+                AddEvents(events, lot.Id, spec.Type, ParkingLotEventType.SearchImpression,
+                    impressions, date, saoPaulo, random);
+                AddEvents(events, lot.Id, spec.Type, ParkingLotEventType.DetailView,
+                    detailViews, date, saoPaulo, random);
+                AddEvents(events, lot.Id, spec.Type, ParkingLotEventType.DirectionsClick,
+                    directions, date, saoPaulo, random);
+                AddEvents(events, lot.Id, spec.Type, ParkingLotEventType.WhatsAppClick,
+                    whatsApp, date, saoPaulo, random);
+                AddEvents(events, lot.Id, spec.Type, ParkingLotEventType.CallClick,
+                    calls, date, saoPaulo, random);
+                AddEvents(events, lot.Id, spec.Type, ParkingLotEventType.ShareClick,
+                    shares, date, saoPaulo, random);
+                AddEvents(events, lot.Id, spec.Type, ParkingLotEventType.FavoriteClick,
+                    favorites, date, saoPaulo, random);
+                // Cardápio aberto: só quiosque/bar tem cardápio; parte de
+                // quem abriu o detalhe também olha o cardápio.
+                if (spec.Type != PlaceType.Parking)
+                {
+                    var menuViews = (int)Math.Round(
+                        detailViews * (0.3 + random.NextDouble() * 0.25));
+                    AddEvents(events, lot.Id, spec.Type, ParkingLotEventType.MenuView,
+                        menuViews, date, saoPaulo, random);
+                }
+                // Câmera pública assistida: só onde há câmera pública
+                // (a de demonstração ou uma real do dono); parte de quem
+                // abriu o detalhe também assiste ao vivo.
+                if (lotsWithPublicCamera.Contains(lot.Id))
+                {
+                    var cameraViews = (int)Math.Round(
+                        detailViews * (0.15 + random.NextDouble() * 0.2));
+                    AddEvents(events, lot.Id, spec.Type, ParkingLotEventType.CameraView,
+                        cameraViews, date, saoPaulo, random);
+                }
+            }
+        }
+        return events;
+    }
+
+    private static void AddEvents(List<ParkingLotEvent> events, Guid lotId,
+        PlaceType placeType, ParkingLotEventType type, int count, DateOnly dateSp,
+        TimeZoneInfo saoPaulo, Random random)
+    {
+        // Janela do dia em que cada tipo recebe movimento: estacionamento
+        // em horário comercial/de praia, quiosque de dia, bar à noite.
+        var (firstHour, hourSpan) = placeType switch
+        {
+            PlaceType.BeachKiosk => (8, 12),
+            PlaceType.Bar => (15, 9),
+            _ => (7, 16),
+        };
+        for (var i = 0; i < count; i++)
+        {
+            var local = dateSp.ToDateTime(
+                new TimeOnly(firstHour + random.Next(0, hourSpan),
+                    random.Next(0, 60), random.Next(0, 60)),
+                DateTimeKind.Unspecified);
+            var utc = TimeZoneInfo.ConvertTimeToUtc(local, saoPaulo);
+            events.Add(ParkingLotEvent.Create(lotId, type, utc));
+        }
+    }
+
+
+    // ----- Avaliações fictícias dos exemplos -----
+
+    /// <summary>
+    /// Avaliações fictícias em português para os exemplos dados: nomes
+    /// brasileiros variados, comentários naturais do tipo do local
+    /// (elogios e críticas leves), notas coerentes com o perfil de cada
+    /// lote (TargetRating da especificação), datas espalhadas nos últimos
+    /// ~60 dias e algumas respostas do dono. Determinístico por lote
+    /// (mesma semente, mesmo conjunto). O token de cada avaliação seed é
+    /// fictício e único — só o hash dele é gravado, como nas reais.
+    /// </summary>
+    private static List<Review> GenerateDemoReviews(
+        IReadOnlyList<(ParkingLot Lot, DemoLot Spec, int Index)> demoLots)
+    {
+        var reviews = new List<Review>();
+        foreach (var (lot, spec, index) in demoLots)
+        {
+            var random = new Random(20261225 + index * 104729);
+            var count = 6 + random.Next(0, 5); // 6–10 por exemplo
+            var usedNames = new HashSet<int>();
+            var usedComments = new HashSet<int>();
+
+            for (var i = 0; i < count; i++)
+            {
+                var rating = SampleRating(random, spec.TargetRating);
+                var name = Pick(random, ReviewerNames, usedNames);
+                var comment = PickComment(random, spec.Type, rating, usedComments);
+                var daysAgo = random.Next(0, 60);
+                var createdUtc = DateTime.UtcNow.Date
+                    .AddDays(-daysAgo)
+                    .AddHours(7 + random.Next(0, 15))
+                    .AddMinutes(random.Next(0, 60));
+
+                var tokenHash = Convert.ToHexString(SHA256.HashData(
+                        Encoding.UTF8.GetBytes($"seed-review-{index}-{i}")))
+                    .ToLowerInvariant();
+                var review = Review.Create(lot.Id, rating, name, comment, tokenHash,
+                    createdUtc);
+
+                // Uma ou outra avaliação "editada" pelo visitante depois.
+                if (random.NextDouble() < 0.12)
+                    review.UpdateByReviewer(rating, name, comment,
+                        createdUtc.AddDays(1 + random.Next(0, 5)));
+
+                // Dono responde parte das avaliações — principalmente as
+                // notas baixas, como um dono de verdade faria.
+                var responseChance = rating <= 3 ? 0.65 : 0.25;
+                if (random.NextDouble() < responseChance)
+                {
+                    var response = rating <= 3
+                        ? OwnerResponsesToCritique[random.Next(OwnerResponsesToCritique.Length)]
+                        : OwnerResponsesToPraise[random.Next(OwnerResponsesToPraise.Length)];
+                    review.SetOwnerResponse(response,
+                        createdUtc.AddDays(1 + random.Next(0, 3))
+                            .AddHours(random.Next(0, 10)));
+                }
+
+                reviews.Add(review);
+            }
+        }
+        return reviews;
+    }
+
+    /// <summary>Nota sorteada em volta da média alvo do lote (1–5, com cauda realista).</summary>
+    private static int SampleRating(Random random, double targetAverage)
+    {
+        // Desvio triangular em torno do alvo: a maioria perto da média,
+        // algumas notas bem acima/abaixo.
+        var deviation = (random.NextDouble() + random.NextDouble() - 1) * 1.6;
+        return Math.Clamp((int)Math.Round(targetAverage + deviation), 1, 5);
+    }
+
+    private static string Pick(Random random, string[] pool, HashSet<int> used)
+    {
+        int index;
+        do { index = random.Next(pool.Length); } while (!used.Add(index));
+        return pool[index];
+    }
+
+    private static string? PickComment(Random random, PlaceType type, int rating,
+        HashSet<int> used)
+    {
+        // Nem toda avaliação tem comentário — só nota, como na vida real.
+        if (random.NextDouble() < 0.18)
+            return null;
+        var pool = (type, rating) switch
+        {
+            (PlaceType.BeachKiosk, 5) => KioskFiveStarComments,
+            (PlaceType.BeachKiosk, 4) => KioskFourStarComments,
+            (PlaceType.BeachKiosk, 3) => KioskThreeStarComments,
+            (PlaceType.BeachKiosk, _) => KioskLowStarComments,
+            (PlaceType.Bar, 5) => BarFiveStarComments,
+            (PlaceType.Bar, 4) => BarFourStarComments,
+            (PlaceType.Bar, 3) => BarThreeStarComments,
+            (PlaceType.Bar, _) => BarLowStarComments,
+            (_, 5) => FiveStarComments,
+            (_, 4) => FourStarComments,
+            (_, 3) => ThreeStarComments,
+            _ => LowStarComments,
+        };
+        // used guarda índices do pool da nota; pools diferentes podem
+        // repetir índice sem repetir texto.
+        var key = rating * 1000;
+        int index;
+        var attempts = 0;
+        do { index = random.Next(pool.Length); attempts++; }
+        while (!used.Add(key + index) && attempts < 10);
+        return pool[index];
+    }
+
+    private static readonly string[] ReviewerNames =
+    [
+        "Mariana S.", "Carlos Eduardo", "Fernanda L.", "Roberto A.", "Juliana P.",
+        "Marcos V.", "Ana Beatriz", "Paulo H.", "Camila R.", "Diego F.",
+        "Patrícia M.", "Lucas T.", "Renata C.", "Felipe G.", "Aline D.",
+        "Bruno K.", "Tatiane O.", "Rafael N.", "Vanessa B.", "André L.",
+        "Priscila F.", "Gustavo M.", "Larissa A.", "Thiago R.", "Débora S.",
+        "Vinícius P.", "Carla M.", "Rodrigo T.", "Beatriz F.", "Eduardo C.",
+    ];
+
+    private static readonly string[] FiveStarComments =
+    [
+        "Melhor estacionamento da região, vagas largas e equipe muito atenciosa.",
+        "Deixo o carro todo fim de semana e nunca tive problema. Recomendo!",
+        "Coberto, limpo e com preço justo. Virou meu estacionamento oficial na praia.",
+        "Atendimento rápido na entrada e na saída, mesmo em dia de movimento.",
+        "Segurança nota dez, câmeras por todo lado e manobrista cuidadoso.",
+        "Perto de tudo e sempre tem vaga. O pagamento por Pix agiliza demais.",
+        "Estrutura muito boa, banheiro limpo e funcionários educados.",
+        "Preço honesto pelo que oferece. Já indiquei para vários amigos.",
+        "Entrada e saída bem sinalizadas, sem aquela confusão de outros lugares.",
+        "Uso há meses para trabalhar e nunca fiquei na mão.",
+    ];
+
+    private static readonly string[] FourStarComments =
+    [
+        "Bom estacionamento, só achei a diária um pouco salgada no feriado.",
+        "Vagas boas e equipe atenciosa. Nos sábados enche rápido, chegue cedo.",
+        "Gostei bastante, só a saída poderia ser mais rápida no horário de pico.",
+        "Limpo e organizado. Faltou só um carregador para carro elétrico.",
+        "Preço justo e boa localização. Voltarei com certeza.",
+        "Atendimento cordial. Algumas vagas são um pouco apertadas para SUV.",
+        "Funciona muito bem, aceita Pix e cartão. Recomendo.",
+        "Boa opção perto da praia, só o acesso pela rua lateral confunde um pouco.",
+    ];
+
+    private static readonly string[] ThreeStarComments =
+    [
+        "Cumpre o básico, mas em dia de praia lota e a fila demora.",
+        "Preço ok, porém algumas vagas são bem apertadas.",
+        "Atendimento razoável. Achei o piso escorregadio em dia de chuva.",
+        "Não é ruim, mas já foi melhor. Falta sinalização interna.",
+        "Localização boa, estrutura simples. Pelo preço, esperava um pouco mais.",
+        "Demorou para liberar meu carro na saída, mas no geral foi ok.",
+    ];
+
+    private static readonly string[] LowStarComments =
+    [
+        "Cheguei e estava lotado, mesmo constando vaga livre no aplicativo.",
+        "Vagas muito apertadas, quase não consegui abrir a porta do carro.",
+        "Atendimento demorado e preço acima da média da região.",
+        "Fila enorme para sair no domingo. Precisam organizar melhor.",
+        "Achei caro pelo que oferece, estrutura bem simples.",
+    ];
+
+    private static readonly string[] KioskFiveStarComments =
+    [
+        "Pé na areia, porção caprichada e atendimento rápido mesmo com a praia cheia.",
+        "Melhor quiosque desse trecho da orla. Guarda-sol montado na hora e banheiro limpo.",
+        "Caipirinha muito bem feita e preço justo para a beira da praia.",
+        "Equipe atenciosa com as crianças e porções que chegam quentinhas.",
+        "Virou nosso ponto oficial de fim de semana. Chuveiro e serviço de praia nota dez.",
+        "Comida fresca, cerveja gelada e sombra boa. Não precisa de mais nada.",
+    ];
+
+    private static readonly string[] KioskFourStarComments =
+    [
+        "Muito bom, só no sábado o pedido demora um pouco mais. Vale a espera.",
+        "Porções generosas e atendimento cordial. Achei o aluguel da cadeira um pouco caro.",
+        "Ótimo para passar o dia, com chuveiro e banheiro limpos. Faltou só mais sombra.",
+        "Comida gostosa e preço dentro do esperado para a orla.",
+        "Atendimento rápido e ambiente familiar. Voltarei com certeza.",
+    ];
+
+    private static readonly string[] KioskThreeStarComments =
+    [
+        "Cumpre o básico, mas em dia de praia cheia o atendimento fica lento.",
+        "Preço ok, porém a porção veio menor do que eu esperava.",
+        "Lugar agradável, só achei as mesas muito juntas umas das outras.",
+        "Não é ruim, mas já foi melhor. O banheiro precisava de mais limpeza.",
+    ];
+
+    private static readonly string[] KioskLowStarComments =
+    [
+        "Demorou quase uma hora para o pedido chegar num domingo comum.",
+        "Preço bem acima dos quiosques vizinhos pelo que entrega.",
+        "Atendimento confuso, trocaram nosso pedido duas vezes.",
+        "Guarda-sol quebrado e ninguém para trocar. Decepcionante.",
+    ];
+
+    private static readonly string[] BarFiveStarComments =
+    [
+        "Chope gelado, música boa e atendimento que lembra seu nome. Melhor bar do bairro.",
+        "Petiscos excelentes e preço justo. A área externa é perfeita no fim de tarde.",
+        "Ambiente gostoso, som na altura certa para conversar e equipe muito atenciosa.",
+        "Virou nosso bar oficial de sexta. Drinks bem feitos e porções caprichadas.",
+        "Estrutura muito boa, banheiro limpo e conta sem surpresa. Recomendo demais.",
+        "Música ao vivo de qualidade sem cobrar couver absurdo. Nota dez.",
+    ];
+
+    private static readonly string[] BarFourStarComments =
+    [
+        "Bar muito bom, só enche rápido no sábado — chegue cedo para pegar mesa.",
+        "Chope gelado e petiscos bons. Achei os drinks um pouco caros.",
+        "Ambiente agradável e atendimento cordial. Faltou uma opção vegana no cardápio.",
+        "Ótima opção no bairro, aceita Pix e cartão. Voltarei com certeza.",
+        "Música boa e área externa gostosa. O som poderia baixar um pouco depois das 22h.",
+    ];
+
+    private static readonly string[] BarThreeStarComments =
+    [
+        "Cumpre o básico, mas em dia de jogo fica impossível pedir no balcão.",
+        "Preço ok, porém as porções são pequenas para dividir.",
+        "Atendimento razoável. Achei o ambiente um pouco escuro demais.",
+        "Não é ruim, mas já foi melhor. Falta variedade de cervejas.",
+    ];
+
+    private static readonly string[] BarLowStarComments =
+    [
+        "Esperamos 40 minutos por duas cervejas com o bar nem tão cheio.",
+        "Conta veio com itens que não pedimos. Precisam organizar melhor.",
+        "Som alto demais, não dava para conversar na mesa.",
+        "Preço de bar badalado com atendimento bem abaixo do esperado.",
+    ];
+
+    private static readonly string[] OwnerResponsesToPraise =
+    [
+        "Obrigado pela avaliação! Esperamos você de volta em breve.",
+        "Ficamos felizes com o retorno, obrigado pela preferência!",
+        "Muito obrigado! É esse padrão que a gente busca manter todos os dias.",
+    ];
+
+    private static readonly string[] OwnerResponsesToCritique =
+    [
+        "Obrigado pelo retorno e desculpe o transtorno. Já reforçamos a equipe nos horários de pico.",
+        "Sentimos muito pela experiência. Estamos ajustando a operação para não se repetir.",
+        "Obrigado por avisar — vamos revisar esse ponto com a equipe ainda esta semana.",
+        "Desculpe a demora. Em dias de grande movimento a saída pode levar mais tempo, mas estamos trabalhando nisso.",
+    ];
+
+    private static string Key(PlaceType type, string name, string? neighborhood) =>
+        $"{type}|{name.Trim().ToLowerInvariant()}|{neighborhood?.Trim().ToLowerInvariant()}";
 
     // ----- Horários de exemplo -----
 
@@ -117,65 +1181,223 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher)
     private static Func<Guid, List<OpeningHour>> Open24Hours() =>
         lotId => Enum.GetValues<DayOfWeek>().Select(day => AllDay(lotId, day)).ToList();
 
-    // ----- Os 12 exemplos (nomes, números e vagas fictícios) -----
+    // ----- Os 24 exemplos (nomes, números e vagas fictícios) -----
+    // Os 12 estacionamentos vêm primeiro, na mesma ordem de sempre: o
+    // índice alimenta as sementes determinísticas de métricas/avaliações,
+    // então lote antigo regenerado do zero gera o mesmo histórico. Os
+    // quiosques (orla/bairros de praia) e bares (bairros variados) entram
+    // depois. Descrição/etiquetas dos estacionamentos só nascem em seed
+    // novo — lote antigo já existente não é alterado.
 
     private record DemoLot(
+        PlaceType Type,
         string Name, string Address, string Neighborhood,
         double Latitude, double Longitude,
         decimal FirstHour, decimal AdditionalHour, decimal? DailyRate, decimal? MonthlyRate,
         int TotalSpots, int AvailableSpots,
         Func<Guid, List<OpeningHour>>? Hours,
-        Amenities Amenities);
+        Amenities Amenities,
+        string Description, int? PriceLevel, LiveStatus LiveStatus,
+        string[] Tags, double TargetRating);
 
     private static readonly DemoLot[] DemoLots =
     [
-        new("Estacionamento Maré Alta", "Av. Ana Costa, 412 - Gonzaga, Santos/SP", "Gonzaga",
+        // ----- Estacionamentos -----
+        new(PlaceType.Parking,
+            "Estacionamento Maré Alta", "Av. Ana Costa, 412 - Gonzaga, Santos/SP", "Gonzaga",
             -23.9678, -46.3312, 16m, 8m, 65m, 380m, 42, 18,
             Commercial("07:00", "22:00", ("08:00", "20:00"), ("08:00", "14:00")),
-            Amenities.Covered | Amenities.Cameras | Amenities.Accessible | Amenities.Pix | Amenities.CreditCard),
-        new("Estacionamento Praia Center Exemplo", "Av. Marechal Floriano Peixoto, 188 - Gonzaga, Santos/SP", "Gonzaga",
+            Amenities.Covered | Amenities.Cameras | Amenities.Accessible | Amenities.Pix | Amenities.CreditCard,
+            "Estacionamento coberto a duas quadras da praia do Gonzaga, com vagas largas e equipe no local o dia todo.",
+            null, LiveStatus.Unknown,
+            ["coberto", "perto da praia", "mensalista"], 4.6),
+        new(PlaceType.Parking,
+            "Estacionamento Praia Center Exemplo", "Av. Marechal Floriano Peixoto, 188 - Gonzaga, Santos/SP", "Gonzaga",
             -23.9665, -46.3348, 18m, 9m, 75m, null, 60, 0,
             Open24Hours(),
-            Amenities.Covered | Amenities.Cameras | Amenities.Valet | Amenities.EvCharging | Amenities.Pix | Amenities.CreditCard),
-        new("Estacionamento Boqueirão Sul", "Av. Epitácio Pessoa, 640 - Boqueirão, Santos/SP", "Boqueirão",
+            Amenities.Covered | Amenities.Cameras | Amenities.Valet | Amenities.EvCharging | Amenities.Pix | Amenities.CreditCard,
+            "Garagem 24 horas no coração do Gonzaga, com manobrista e carregador para carro elétrico.",
+            null, LiveStatus.Unknown,
+            ["24 horas", "manobrista", "carro elétrico"], 4.3),
+        new(PlaceType.Parking,
+            "Estacionamento Boqueirão Sul", "Av. Epitácio Pessoa, 640 - Boqueirão, Santos/SP", "Boqueirão",
             -23.9752, -46.3225, 14m, 7m, 55m, 320m, 35, 3,
             Commercial("07:00", "23:00", ("07:00", "23:00")),
-            Amenities.Cameras | Amenities.Motorcycles | Amenities.Pix),
-        new("Estacionamento Praça Mauá Exemplo", "Praça Mauá, 25 - Centro, Santos/SP", "Centro",
+            Amenities.Cameras | Amenities.Motorcycles | Amenities.Pix,
+            "Pátio amplo no Boqueirão, aceita moto e fica a poucos minutos da orla.",
+            null, LiveStatus.Unknown,
+            ["aceita moto", "perto da praia"], 4.0),
+        new(PlaceType.Parking,
+            "Estacionamento Praça Mauá Exemplo", "Praça Mauá, 25 - Centro, Santos/SP", "Centro",
             -23.9352, -46.3283, 12m, 6m, 45m, 280m, 80, 37,
             Commercial("06:30", "20:00", ("07:00", "14:00")),
-            Amenities.Covered | Amenities.Cameras | Amenities.Pix | Amenities.CreditCard),
-        new("Estacionamento Quinze Exemplo", "Rua XV de Novembro, 310 - Centro, Santos/SP", "Centro",
+            Amenities.Covered | Amenities.Cameras | Amenities.Pix | Amenities.CreditCard,
+            "Garagem coberta no Centro histórico, prática para quem trabalha ou resolve coisas na região da Praça Mauá.",
+            null, LiveStatus.Unknown,
+            ["coberto", "centro", "mensalista"], 4.2),
+        new(PlaceType.Parking,
+            "Estacionamento Quinze Exemplo", "Rua XV de Novembro, 310 - Centro, Santos/SP", "Centro",
             -23.9364, -46.3301, 10m, 5m, null, 240m, 25, 0,
             Commercial("07:00", "19:00", null),
-            Amenities.Pix),
-        new("Estacionamento Vila Mathias 24h", "Av. Senador Feijó, 520 - Vila Mathias, Santos/SP", "Vila Mathias",
+            Amenities.Pix,
+            "Estacionamento simples e barato no Centro, bom para paradas rápidas em horário comercial.",
+            null, LiveStatus.Unknown,
+            ["barato", "centro"], 3.4),
+        new(PlaceType.Parking,
+            "Estacionamento Vila Mathias 24h", "Av. Senador Feijó, 520 - Vila Mathias, Santos/SP", "Vila Mathias",
             -23.9528, -46.3331, 13m, 6m, 50m, 300m, 50, 22,
             Open24Hours(),
-            Amenities.Covered | Amenities.Cameras | Amenities.Motorcycles | Amenities.EvCharging | Amenities.Pix | Amenities.CreditCard),
-        new("Estacionamento Encruzilhada Exemplo", "Av. Conselheiro Nébias, 705 - Encruzilhada, Santos/SP", "Encruzilhada",
+            Amenities.Covered | Amenities.Cameras | Amenities.Motorcycles | Amenities.EvCharging | Amenities.Pix | Amenities.CreditCard,
+            "Aberto 24 horas na Vila Mathias, com câmeras, vagas para moto e carregador elétrico.",
+            null, LiveStatus.Unknown,
+            ["24 horas", "coberto", "aceita moto"], 4.5),
+        new(PlaceType.Parking,
+            "Estacionamento Encruzilhada Exemplo", "Av. Conselheiro Nébias, 705 - Encruzilhada, Santos/SP", "Encruzilhada",
             -23.9458, -46.3204, 11m, 5m, 42m, null, 30, 11,
             Commercial("07:30", "21:30", ("07:30", "21:30"), ("08:00", "13:00")),
-            Amenities.Cameras | Amenities.Pix | Amenities.CreditCard),
-        new("Estacionamento Ponta da Praia Exemplo", "Av. Rei Alberto I, 290 - Ponta da Praia, Santos/SP", "Ponta da Praia",
+            Amenities.Cameras | Amenities.Pix | Amenities.CreditCard,
+            "Pátio monitorado na Encruzilhada, com diária em conta para quem passa o dia na região.",
+            null, LiveStatus.Unknown,
+            ["diária barata", "monitorado"], 4.1),
+        new(PlaceType.Parking,
+            "Estacionamento Ponta da Praia Exemplo", "Av. Rei Alberto I, 290 - Ponta da Praia, Santos/SP", "Ponta da Praia",
             -23.9861, -46.2982, 15m, 7m, 60m, 350m, 45, 29,
             EveryDay("06:00", "23:00"),
-            Amenities.Covered | Amenities.Valet | Amenities.Accessible | Amenities.Pix | Amenities.CreditCard),
-        new("Estacionamento Noite Aparecida", "Av. Pedro Lessa, 1.150 - Aparecida, Santos/SP", "Aparecida",
+            Amenities.Covered | Amenities.Valet | Amenities.Accessible | Amenities.Pix | Amenities.CreditCard,
+            "Garagem coberta na Ponta da Praia, com manobrista e vaga acessível perto da entrada.",
+            null, LiveStatus.Unknown,
+            ["coberto", "manobrista", "acessível"], 4.7),
+        new(PlaceType.Parking,
+            "Estacionamento Noite Aparecida", "Av. Pedro Lessa, 1.150 - Aparecida, Santos/SP", "Aparecida",
             -23.9784, -46.3113, 17m, 8m, null, null, 28, 9,
             EveryDay("16:00", "02:00"),
-            Amenities.Cameras | Amenities.Valet | Amenities.Pix),
-        new("Estacionamento Embaré Exemplo", "Av. Epitácio Pessoa, 210 - Embaré, Santos/SP", "Embaré",
+            Amenities.Cameras | Amenities.Valet | Amenities.Pix,
+            "Estacionamento noturno na Aparecida, pensado para quem sai para jantar ou curtir a noite no bairro.",
+            null, LiveStatus.Unknown,
+            ["noturno", "manobrista"], 4.2),
+        new(PlaceType.Parking,
+            "Estacionamento Embaré Exemplo", "Av. Epitácio Pessoa, 210 - Embaré, Santos/SP", "Embaré",
             -23.9736, -46.3178, 14m, 7m, 52m, 310m, 20, 14,
             Hours: null,
-            Amenities.Motorcycles | Amenities.Pix),
-        new("Estacionamento José Menino Exemplo", "Av. Presidente Wilson, 1.420 - José Menino, Santos/SP", "José Menino",
+            Amenities.Motorcycles | Amenities.Pix,
+            "Pátio pequeno no Embaré, a poucos minutos da praia. Horário pelo WhatsApp.",
+            null, LiveStatus.Unknown,
+            ["aceita moto", "perto da praia"], 3.8),
+        new(PlaceType.Parking,
+            "Estacionamento José Menino Exemplo", "Av. Presidente Wilson, 1.420 - José Menino, Santos/SP", "José Menino",
             -23.9632, -46.3524, 12m, 6m, 48m, 270m, 38, 2,
             Commercial("07:00", "21:00", ("08:00", "18:00")),
-            Amenities.Covered | Amenities.Pix),
-        new("Estacionamento Campo Grande Exemplo", "Av. Bernardino de Campos, 480 - Campo Grande, Santos/SP", "Campo Grande",
+            Amenities.Covered | Amenities.Pix,
+            "Garagem coberta no José Menino, perto da divisa com São Vicente e da orla.",
+            null, LiveStatus.Unknown,
+            ["coberto", "mensalista"], 4.0),
+        new(PlaceType.Parking,
+            "Estacionamento Campo Grande Exemplo", "Av. Bernardino de Campos, 480 - Campo Grande, Santos/SP", "Campo Grande",
             -23.9571, -46.3402, 11m, 5m, 44m, null, 55, 41,
             Commercial("07:00", "22:00", ("07:00", "22:00"), ("08:00", "14:00")),
-            Amenities.Covered | Amenities.Cameras | Amenities.Motorcycles | Amenities.Accessible | Amenities.Pix | Amenities.CreditCard),
+            Amenities.Covered | Amenities.Cameras | Amenities.Motorcycles | Amenities.Accessible | Amenities.Pix | Amenities.CreditCard,
+            "Garagem ampla no Campo Grande, com vagas para moto e acesso facilitado.",
+            null, LiveStatus.Unknown,
+            ["coberto", "aceita moto", "acessível"], 4.4),
+
+        // ----- Quiosques de praia (orla) -----
+        new(PlaceType.BeachKiosk,
+            "Quiosque Brisa Serena Exemplo", "Av. Presidente Wilson, s/n - Gonzaga, Santos/SP", "Gonzaga",
+            -23.9689, -46.3282, 0m, 0m, null, null, 0, 0,
+            Commercial("08:00", "19:00", ("08:00", "21:00"), ("08:00", "21:00")),
+            Amenities.BeachService | Amenities.Showers | Amenities.Wifi | Amenities.Accessible | Amenities.Pix | Amenities.CreditCard,
+            "Quiosque pé na areia no Gonzaga, com serviço de praia completo, chuveiro e porções para dividir sem pressa.",
+            2, LiveStatus.Busy,
+            ["porções", "caipirinha", "pé na areia", "guarda-sol"], 4.6),
+        new(PlaceType.BeachKiosk,
+            "Quiosque Maré Baixa Exemplo", "Av. Bartolomeu de Gusmão, s/n - Boqueirão, Santos/SP", "Boqueirão",
+            -23.9763, -46.3208, 0m, 0m, null, null, 0, 0,
+            EveryDay("07:30", "18:30"),
+            Amenities.BeachService | Amenities.PetFriendly | Amenities.Pix,
+            "Quiosque simples e barato no Boqueirão: água de coco gelada, milho verde e cadeira de praia sem burocracia.",
+            1, LiveStatus.Quiet,
+            ["água de coco", "milho verde", "cadeira de praia"], 4.1),
+        new(PlaceType.BeachKiosk,
+            "Quiosque Pôr do Sol Exemplo", "Av. Bartolomeu de Gusmão, s/n - Embaré, Santos/SP", "Embaré",
+            -23.9748, -46.3159, 0m, 0m, null, null, 0, 0,
+            Commercial("09:00", "22:00", ("09:00", "23:00"), ("09:00", "22:00")),
+            Amenities.BeachService | Amenities.LiveMusic | Amenities.OutdoorArea | Amenities.Wifi | Amenities.Pix | Amenities.CreditCard,
+            "Frutos do mar e música ao vivo no fim de tarde do Embaré, com mesas na areia para ver o pôr do sol.",
+            3, LiveStatus.Moderate,
+            ["frutos do mar", "música ao vivo", "pôr do sol"], 4.5),
+        new(PlaceType.BeachKiosk,
+            "Quiosque Areia Fina Exemplo", "Av. Bartolomeu de Gusmão, s/n - Aparecida, Santos/SP", "Aparecida",
+            -23.9806, -46.3094, 0m, 0m, null, null, 0, 0,
+            EveryDay("08:00", "19:00"),
+            Amenities.BeachService | Amenities.KidsArea | Amenities.Showers | Amenities.Pix,
+            "Quiosque familiar na Aparecida, com açaí, lanches rápidos e espaço para as crianças brincarem na areia.",
+            2, LiveStatus.Unknown,
+            ["açaí", "lanches", "espaço kids"], 4.0),
+        new(PlaceType.BeachKiosk,
+            "Quiosque Farol da Ponta Exemplo", "Av. Rei Alberto I, s/n - Ponta da Praia, Santos/SP", "Ponta da Praia",
+            -23.9872, -46.2968, 0m, 0m, null, null, 0, 0,
+            Commercial("10:00", "23:00", ("10:00", "23:00"), ("10:00", "22:00")),
+            Amenities.BeachService | Amenities.Showers | Amenities.Wifi | Amenities.OutdoorArea | Amenities.Accessible | Amenities.Pix | Amenities.CreditCard,
+            "Quiosque mais sofisticado da Ponta da Praia: frutos do mar, drinks autorais e vista para o canal.",
+            4, LiveStatus.Busy,
+            ["frutos do mar", "drinks autorais", "vista do canal"], 4.7),
+        new(PlaceType.BeachKiosk,
+            "Quiosque Vento Sul Exemplo", "Av. Presidente Wilson, s/n - José Menino, Santos/SP", "José Menino",
+            -23.9644, -46.3506, 0m, 0m, null, null, 0, 0,
+            EveryDay("08:00", "18:00"),
+            Amenities.BeachService | Amenities.PetFriendly | Amenities.Pix | Amenities.CreditCard,
+            "Pastel frito na hora e caldo de cana no José Menino, com serviço de praia e clima tranquilo.",
+            1, LiveStatus.Moderate,
+            ["pastel", "caldo de cana", "pé na areia"], 3.9),
+
+        // ----- Bares (bairros variados) -----
+        new(PlaceType.Bar,
+            "Bar Esquina do Gonzaga Exemplo", "Rua Galeão Carvalhal, 120 - Gonzaga, Santos/SP", "Gonzaga",
+            -23.9658, -46.3305, 0m, 0m, null, null, 0, 0,
+            Commercial("17:00", "01:00", ("16:00", "02:00"), ("16:00", "23:00")),
+            Amenities.LiveMusic | Amenities.OutdoorArea | Amenities.Wifi | Amenities.Accessible | Amenities.Pix | Amenities.CreditCard,
+            "Bar de esquina no Gonzaga com chope gelado, petiscos para dividir e música ao vivo nos fins de semana.",
+            3, LiveStatus.Busy,
+            ["chope gelado", "música ao vivo", "petiscos"], 4.6),
+        new(PlaceType.Bar,
+            "Bar Beco do Centro Exemplo", "Rua do Comércio, 88 - Centro, Santos/SP", "Centro",
+            -23.9348, -46.3271, 0m, 0m, null, null, 0, 0,
+            Commercial("16:00", "23:00", ("15:00", "00:00")),
+            Amenities.TvSports | Amenities.Pix | Amenities.CreditCard,
+            "Bar raiz no Centro histórico: cerveja de garrafa, sinuca e samba de mesa no sábado à tarde.",
+            1, LiveStatus.Quiet,
+            ["samba", "cerveja de garrafa", "sinuca"], 4.2),
+        new(PlaceType.Bar,
+            "Bar Quintal da Vila Exemplo", "Rua Lucas Fortunato, 210 - Vila Mathias, Santos/SP", "Vila Mathias",
+            -23.9539, -46.3347, 0m, 0m, null, null, 0, 0,
+            Commercial("16:00", "23:00", ("12:00", "23:00"), ("12:00", "20:00")),
+            Amenities.OutdoorArea | Amenities.PetFriendly | Amenities.KidsArea | Amenities.Wifi | Amenities.Pix | Amenities.CreditCard,
+            "Quintal amplo na Vila Mathias, pet friendly e com espaço kids: porções, chope e clima de fim de tarde.",
+            2, LiveStatus.Moderate,
+            ["área externa", "pet friendly", "porções"], 4.4),
+        new(PlaceType.Bar,
+            "Bar TV do Campo Exemplo", "Av. Bernardino de Campos, 760 - Campo Grande, Santos/SP", "Campo Grande",
+            -23.9586, -46.3428, 0m, 0m, null, null, 0, 0,
+            EveryDay("15:00", "00:00"),
+            Amenities.TvSports | Amenities.Wifi | Amenities.Accessible | Amenities.Pix | Amenities.CreditCard,
+            "Bar esportivo no Campo Grande: futebol na TV, espetinhos na brasa e chope sempre gelado.",
+            2, LiveStatus.Unknown,
+            ["futebol na tv", "chope", "espetinhos"], 4.0),
+        new(PlaceType.Bar,
+            "Bar Noite da Encruzilhada Exemplo", "Av. Conselheiro Nébias, 540 - Encruzilhada, Santos/SP", "Encruzilhada",
+            -23.9471, -46.3218, 0m, 0m, null, null, 0, 0,
+            Commercial("18:00", "02:00", ("18:00", "03:00")),
+            Amenities.LiveMusic | Amenities.Wifi | Amenities.Pix | Amenities.CreditCard,
+            "Bar noturno na Encruzilhada com drinks clássicos, DJs convidados e pista pequena para dançar.",
+            3, LiveStatus.Busy,
+            ["drinks", "djs", "pista pequena"], 4.3),
+        new(PlaceType.Bar,
+            "Bar Varanda Aparecida Exemplo", "Av. Pedro Lessa, 980 - Aparecida, Santos/SP", "Aparecida",
+            -23.9775, -46.3126, 0m, 0m, null, null, 0, 0,
+            Commercial("17:00", "00:00", ("12:00", "01:00"), ("12:00", "22:00")),
+            Amenities.OutdoorArea | Amenities.KidsArea | Amenities.Wifi | Amenities.Accessible | Amenities.Pix | Amenities.CreditCard,
+            "Varanda agradável na Aparecida, com drinks autorais, tábua de frios e almoço de fim de semana.",
+            4, LiveStatus.Moderate,
+            ["drinks autorais", "varanda", "tábua de frios"], 4.8),
     ];
 }

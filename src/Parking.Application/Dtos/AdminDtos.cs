@@ -1,0 +1,132 @@
+namespace Parking.Application.Dtos;
+
+/// <summary>
+/// Visão geral do painel da administração (GET /admin-api/summary).
+/// <paramref name="PendingOwnerRequests"/> é quantas solicitações de
+/// acesso de dono aguardam análise.
+/// <paramref name="TotalPointsInCirculation"/> é a soma dos saldos de
+/// pontos de fidelidade de todas as contas (earn − spend do livro-razão).
+/// <paramref name="PendingReservations"/> é quantos pedidos de reserva
+/// aguardam decisão dos donos (pendentes não expiradas).
+/// </summary>
+public record AdminSummaryResponse(
+    int Users,
+    AdminPlacesByStatusResponse PlacesByStatus,
+    int CouponsClaimed,
+    int CouponsRedeemed,
+    int PendingOwnerRequests = 0,
+    long TotalPointsInCirculation = 0,
+    int PendingReservations = 0);
+
+public record AdminPlacesByStatusResponse(
+    int Pending, int Approved, int Rejected, int Suspended);
+
+/// <summary>Dono de um local na visão da administração.</summary>
+public record AdminPlaceOwnerResponse(
+    Guid Id, string Name, string Email, bool IsBlocked);
+
+/// <summary>
+/// Local na visão da administração (lista e detalhe de /admin-api/places):
+/// o DTO completo do dono + quem é o dono, para a prévia da decisão.
+/// </summary>
+public record AdminPlaceResponse(
+    ParkingLotResponse Place,
+    AdminPlaceOwnerResponse Owner)
+{
+    // Campos achatados que o front lê direto no objeto do local.
+    public Guid Id => Place.Id;
+    public string Name => Place.Name;
+    public string Type => Place.Type;
+    public string ApprovalStatus => Place.ApprovalStatus;
+    public string? RejectionReason => Place.RejectionReason;
+    public DateTime? SubmittedAtUtc => Place.SubmittedAtUtc;
+    public DateTime? ReviewedAtUtc => Place.ReviewedAtUtc;
+    public bool IsVerified => Place.IsVerified;
+    public bool IsActive => Place.IsActive;
+    public string Address => Place.Address;
+    public string? Neighborhood => Place.Neighborhood;
+    public string? PostalCode => Place.PostalCode;
+    public double Latitude => Place.Latitude;
+    public double Longitude => Place.Longitude;
+    public string? Phone => Place.Phone;
+    public string? WhatsApp => Place.WhatsApp;
+    public string? OpeningHours => Place.OpeningHours;
+    public IReadOnlyList<OpeningHourResponse> WeeklyHours => Place.WeeklyHours;
+    public string? PhotoUrl => Place.PhotoUrl;
+    public IReadOnlyList<ParkingLotPhotoResponse> Photos => Place.Photos;
+    public int PhotoCount => Place.PhotoCount;
+    public IReadOnlyList<string> Amenities => Place.Amenities;
+    public string? Description => Place.Description;
+    public int? PriceLevel => Place.PriceLevel;
+    public string LiveStatus => Place.LiveStatus;
+    public IReadOnlyList<string> Tags => Place.Tags;
+    public PriceTableResponse PriceTable => Place.PriceTable;
+    public AvailabilityResponse Availability => Place.Availability;
+    public double? AverageRating => Place.AverageRating;
+    public int ReviewCount => Place.ReviewCount;
+    public bool HasMenu => Place.HasMenu;
+    public int MenuItemCount => Place.MenuItemCount;
+    public bool HasLiveCamera => Place.HasLiveCamera;
+    public int LiveCameraCount => Place.LiveCameraCount;
+    public bool HasCoupon => Place.HasCoupon;
+    public int CouponCount => Place.CouponCount;
+    public bool ReservationsEnabled => Place.ReservationsEnabled;
+    public int ReservationCapacity => Place.ReservationCapacity;
+    public int PendingReservationsCount => Place.PendingReservationsCount;
+    public Guid OwnerId => Owner.Id;
+    public string OwnerName => Owner.Name;
+    public string OwnerEmail => Owner.Email;
+    public DateTime CreatedAt => Place.CreatedAt;
+    public DateTime UpdatedAt => Place.UpdatedAt;
+}
+
+/// <summary>Motivo da decisão (reject exige; suspend aceita vazio/null).</summary>
+public record AdminReasonRequest(string? Reason);
+
+/// <summary>
+/// Usuário na visão da administração (GET /admin-api/users).
+/// OwnerAccessStatus é "none", "pending", "approved" ou "rejected".
+/// CouponsClaimedCount/ReviewsCount alimentam o resumo da confirmação
+/// de exclusão (o que vai embora junto com a conta).
+/// </summary>
+public record AdminUserResponse(
+    Guid Id,
+    string Name,
+    string Email,
+    bool IsAdmin,
+    bool IsBlocked,
+    int PlacesCount,
+    DateTime CreatedAt,
+    string OwnerAccessStatus = "none",
+    int CouponsClaimedCount = 0,
+    int ReviewsCount = 0);
+
+/// <summary>
+/// Confirmação da exclusão de conta pela administração
+/// (POST /admin-api/users/{id}/delete): o admin digita o e-mail da
+/// conta a excluir e o servidor confere (sem diferenciar maiúsculas)
+/// antes de apagar qualquer coisa.
+/// </summary>
+public record AdminDeleteUserRequest(string? ConfirmEmail);
+
+/// <summary>
+/// Solicitação de acesso de dono na visão da administração
+/// (GET /admin-api/owner-requests e respostas de approve/reject): quem
+/// pediu + os dados do estabelecimento pretendido. Só entra na lista quem
+/// de fato solicitou — dono aprovado pelo grandfather/seed, sem
+/// solicitação, não aparece.
+/// </summary>
+public record AdminOwnerRequestResponse(
+    Guid UserId,
+    string Name,
+    string Email,
+    bool IsBlocked,
+    string OwnerAccessStatus,
+    string? EstablishmentName,
+    string? PlaceType,
+    string? City,
+    string? Phone,
+    string? RejectionReason,
+    DateTime? RequestedAtUtc,
+    DateTime? ReviewedAtUtc,
+    DateTime CreatedAt);

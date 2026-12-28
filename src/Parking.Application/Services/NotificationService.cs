@@ -1,0 +1,663 @@
+using System.Globalization;
+using Parking.Application.Common;
+using Parking.Application.Dtos;
+using Parking.Application.Interfaces;
+using Parking.Domain.Entities;
+
+namespace Parking.Application.Services;
+
+/// <summary>
+/// Central de alertas da Maré: lista/conta/marca como lido, preferências
+/// por categoria e — o coração — a geração dos avisos, sempre no
+/// servidor e sempre depois que a operação principal já gravou (aviso
+/// que falha no dedupe nunca desfaz campanha, movimento ou decisão).
+///
+/// Tipos e quando nascem:
+/// - couponNew (coupons): dono cria campanha ativa ou ativa campanha
+///   pausada em local APROVADO → quem favoritou o local, exceto o dono.
+///   Dedupe por conta+campanha: reativar não duplica.
+/// - couponExpiring (coupons): preguiçoso e idempotente ao listar avisos
+///   e ao pedir o contador — cupom pego pela conta, não usado, cuja
+///   campanha vence em até 48h (e ainda não venceu). Um por claim.
+/// - placeQuiet (movement): liveStatus de quiosque/bar muda PARA quiet
+///   (de outro valor) → quem favoritou, exceto o dono.
+/// - spotsAvailable (movement): estacionamento com 0 vagas volta a ter
+///   vaga → quem favoritou, exceto o dono.
+/// - placeEventNew (events): dono cria evento ativo ou reativa evento
+///   pausado em local APROVADO → quem favoritou o local, exceto o dono.
+///   Dedupe por conta+evento: reativar não duplica.
+/// - pointsEarned (points): cupom vinculado à conta validado pelo dono
+///   rendeu +10 pontos → a conta dona do cupom, exceto se for o dono do
+///   local ou conta bloqueada. Dedupe por claim. Link /meus-pontos.
+/// - reservationNew / reservationCancelledByVisitor (reservations):
+///   pedido novo de reserva e cancelamento pelo visitante → o dono do
+///   local. Link /meus-locais/{id}/reservas.
+/// - reservationConfirmed / reservationRejected /
+///   reservationCancelledByOwner (reservations): decisão do dono → o
+///   visitante, com o motivo quando houver. Link /minhas-reservas.
+///   Dedupe por reserva+tipo; nunca para o autor da ação nem para
+///   conta bloqueada.
+/// - ownerRequestApproved/Rejected, placeApproved/Rejected/Suspended
+///   (decisions): decisões da administração para o solicitante/dono,
+///   com o motivo quando houver (os e-mails existentes continuam).
+///
+/// Preferência desligada da categoria NÃO gera aviso novo. Anti-spam de
+/// movimento: no máximo 1 aviso do mesmo tipo por conta+local a cada
+/// 6h. Retenção preguiçosa ao listar/contar: apaga lidos há mais de 90
+/// dias e mantém no máximo os 100 avisos mais recentes por conta.
+///
+/// Tempo real (SignalR): todo aviso gravado aqui empurra um
+/// notificationCreated para a conta dona dele (payload mínimo +
+/// unreadCount já atualizado), sempre depois da gravação e sem nunca
+/// quebrar a operação principal — a emissão é centralizada em
+/// SaveAndPushAsync, por onde passam TODOS os caminhos de geração
+/// (inclusive o couponExpiring preguiçoso). Push (Web Push/VAPID) entra
+/// depois, por cima disto: seria só mais um canal de entrega do mesmo
+/// aviso (ver README, seções Alertas e Tempo real).
+/// </summary>
+public class NotificationService(
+    INotificationRepository notifications,
+    IUserRepository users,
+    IRealtimeNotifier realtime,
+    TimeProvider timeProvider)
+{
+    public const int DefaultTake = 50;
+    public const int MaxTake = 100;
+    public const int MaxKeptPerUser = 100;
+
+    private static readonly TimeSpan MovementAntiSpamWindow = TimeSpan.FromHours(6);
+    private static readonly TimeSpan CouponExpiringWindow = TimeSpan.FromHours(48);
+    private static readonly TimeSpan ReadRetention = TimeSpan.FromDays(90);
+
+    private static readonly TimeZoneInfo SaoPauloTimeZone =
+        TimeZoneInfo.FindSystemTimeZoneById("America/Sao_Paulo");
+
+    // Códigos de tipo/categoria da API (contrato com o front).
+    public const string TypeCouponNew = "couponNew";
+    public const string TypeCouponExpiring = "couponExpiring";
+    public const string TypePlaceQuiet = "placeQuiet";
+    public const string TypeSpotsAvailable = "spotsAvailable";
+    public const string TypeOwnerRequestApproved = "ownerRequestApproved";
+    public const string TypeOwnerRequestRejected = "ownerRequestRejected";
+    public const string TypePlaceApproved = "placeApproved";
+    public const string TypePlaceRejected = "placeRejected";
+    public const string TypePlaceSuspended = "placeSuspended";
+    public const string TypePlaceEventNew = "placeEventNew";
+    public const string TypePointsEarned = "pointsEarned";
+    public const string TypeReservationNew = "reservationNew";
+    public const string TypeReservationCancelledByVisitor =
+        "reservationCancelledByVisitor";
+    public const string TypeReservationConfirmed = "reservationConfirmed";
+    public const string TypeReservationRejected = "reservationRejected";
+    public const string TypeReservationCancelledByOwner =
+        "reservationCancelledByOwner";
+
+    public const string CategoryCoupons = "coupons";
+    public const string CategoryMovement = "movement";
+    public const string CategoryDecisions = "decisions";
+    public const string CategoryEvents = "events";
+    public const string CategoryPoints = "points";
+    public const string CategoryReservations = "reservations";
+
+    // ----- central (endpoints /me/notifications*) -----
+
+    public async Task<NotificationListResponse> ListAsync(Guid userId, int? take,
+        CancellationToken cancellationToken = default)
+    {
+        var user = await GetUserOrThrowAsync(userId, cancellationToken);
+        await PrepareAsync(user, cancellationToken);
+        var clampedTake = Math.Clamp(take ?? DefaultTake, 1, MaxTake);
+        var items = await notifications.ListByUserAsync(
+            userId, clampedTake, cancellationToken);
+        return new NotificationListResponse(
+            items.Select(ToResponse).ToList(),
+            await notifications.CountUnreadAsync(userId, cancellationToken));
+    }
+
+    public async Task<UnreadCountResponse> UnreadCountAsync(Guid userId,
+        CancellationToken cancellationToken = default)
+    {
+        var user = await GetUserOrThrowAsync(userId, cancellationToken);
+        await PrepareAsync(user, cancellationToken);
+        return new UnreadCountResponse(
+            await notifications.CountUnreadAsync(userId, cancellationToken));
+    }
+
+    /// <summary>
+    /// Marca um aviso como lido e devolve o contador atualizado. Aviso de
+    /// outra conta (ou inexistente) é 404 — isolamento total. Já lido é
+    /// sucesso idempotente, sem trocar o carimbo original.
+    /// </summary>
+    public async Task<UnreadCountResponse> MarkReadAsync(Guid userId, Guid id,
+        CancellationToken cancellationToken = default)
+    {
+        await GetUserOrThrowAsync(userId, cancellationToken);
+        var notification = await notifications.GetByIdForUserAsync(
+            id, userId, cancellationToken)
+            ?? throw new NotFoundException("Aviso não encontrado.");
+        if (notification.ReadAtUtc is null)
+        {
+            notification.MarkRead(NowUtc());
+            await notifications.SaveChangesAsync(cancellationToken);
+        }
+        return new UnreadCountResponse(
+            await notifications.CountUnreadAsync(userId, cancellationToken));
+    }
+
+    public async Task<UnreadCountResponse> MarkAllReadAsync(Guid userId,
+        CancellationToken cancellationToken = default)
+    {
+        await GetUserOrThrowAsync(userId, cancellationToken);
+        await notifications.MarkAllReadAsync(userId, NowUtc(), cancellationToken);
+        return new UnreadCountResponse(0);
+    }
+
+    // ----- preferências (/me/notification-preferences) -----
+
+    public async Task<NotificationPreferencesResponse> GetPreferencesAsync(
+        Guid userId, CancellationToken cancellationToken = default) =>
+        ToPreferences(await GetUserOrThrowAsync(userId, cancellationToken));
+
+    public async Task<NotificationPreferencesResponse> UpdatePreferencesAsync(
+        Guid userId, UpdateNotificationPreferencesRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        if (request.Coupons is null || request.Movement is null
+            || request.Decisions is null)
+            throw new ValidationException(
+                "Informe as três preferências (coupons, movement e decisions), " +
+                "true para receber ou false para não receber avisos da categoria.");
+        var user = await GetUserOrThrowAsync(userId, cancellationToken);
+        // events, points e reservations são categorias novas:
+        // omitido/null preserva o valor atual (cliente antigo não
+        // desliga nem religa sem querer).
+        user.SetNotificationPreferences(
+            request.Coupons.Value, request.Movement.Value, request.Decisions.Value,
+            request.Events ?? user.NotifyEvents,
+            request.Points ?? user.NotifyPoints,
+            request.Reservations ?? user.NotifyReservations);
+        await users.SaveChangesAsync(cancellationToken);
+        return ToPreferences(user);
+    }
+
+    public static NotificationPreferencesResponse ToPreferences(User user) => new(
+        user.NotifyCoupons, user.NotifyMovement, user.NotifyDecisions,
+        user.NotifyEvents, user.NotifyPoints, user.NotifyReservations);
+
+    // ----- geração: cupons -----
+
+    /// <summary>
+    /// Campanha que acabou de ficar ativa (criada ativa ou reativada) em
+    /// local aprovado: avisa quem favoritou, exceto o dono. Local não
+    /// aprovado não gera (o cupom ainda não aparece para ninguém).
+    /// </summary>
+    public async Task NotifyCouponCampaignActivatedAsync(ParkingLot lot,
+        CouponCampaign campaign, CancellationToken cancellationToken = default)
+    {
+        if (lot.ApprovalStatus != PlaceApprovalStatus.Approved || !lot.IsActive)
+            return;
+        var dedupeKey = CouponNewDedupeKey(campaign.Id);
+        var recipientIds = await notifications.ListCouponRecipientIdsAsync(
+            lot.Id, lot.OwnerId, dedupeKey, cancellationToken);
+        if (recipientIds.Count == 0)
+            return;
+        var now = NowUtc();
+        await SaveAndPushAsync(recipientIds.Select(userId => UserNotification.Create(
+            userId, TypeCouponNew, CategoryCoupons,
+            $"Novo cupom em {lot.Name}",
+            $"\"{campaign.Title}\" já está valendo em {lot.Name}. " +
+            "Pegue o seu antes que acabe!",
+            $"/local/{lot.Id}", lot.Id, dedupeKey, now)).ToList(),
+            cancellationToken);
+    }
+
+    // ----- geração: pontos de fidelidade -----
+
+    /// <summary>
+    /// Cupom vinculado validado rendeu pontos: avisa a conta dona do
+    /// cupom (depois do commit da validação — aviso nunca desfaz o
+    /// resgate). Não gera para o dono do local (ele validou o próprio
+    /// cupom), para conta bloqueada nem com a preferência de pontos
+    /// desligada. Dedupe por claim: um aviso por ganho, mesmo se a
+    /// geração rodar de novo.
+    /// </summary>
+    public async Task NotifyPointsEarnedAsync(PointsEarnedInfo earned,
+        CancellationToken cancellationToken = default)
+    {
+        if (earned.UserId == earned.PlaceOwnerId)
+            return;
+        var user = await users.GetByIdAsync(earned.UserId, cancellationToken);
+        if (user is null || user.IsBlocked || !user.NotifyPoints)
+            return;
+        await SaveAndPushAsync([UserNotification.Create(
+            earned.UserId, TypePointsEarned, CategoryPoints,
+            $"Você ganhou {earned.Points} pontos!",
+            $"+{earned.Points} pontos pelo cupom usado em {earned.PlaceName}. " +
+            "Veja seu saldo e as recompensas em Meus pontos.",
+            "/meus-pontos", earned.PlaceId,
+            PointsEarnedDedupeKey(earned.ClaimId), NowUtc())],
+            cancellationToken);
+    }
+
+    // ----- geração: reservas de mesa/vaga -----
+
+    /// <summary>
+    /// Pedido novo de reserva: avisa o dono do local (depois do commit
+    /// do pedido — aviso nunca desfaz a reserva). Não gera para o
+    /// autor, para conta bloqueada nem com a preferência de reservas
+    /// desligada. Dedupe por reserva+tipo.
+    /// </summary>
+    public Task NotifyReservationCreatedAsync(Reservation reservation,
+        ParkingLot lot, string visitorName,
+        CancellationToken cancellationToken = default) =>
+        NotifyReservationAsync(
+            recipientId: lot.OwnerId, authorId: reservation.UserId,
+            TypeReservationNew,
+            $"Nova reserva em {lot.Name}",
+            lot.Type == PlaceType.Parking
+                ? $"{visitorName} pediu reserva de {reservation.PartySize} " +
+                  $"vaga(s) para {FormatWhen(reservation.StartsAtUtc)} " +
+                  $"({reservation.DurationMinutes} min) em {lot.Name}. " +
+                  "Confirme ou recuse em Reservas."
+                : $"{visitorName} pediu uma mesa para {reservation.PartySize} " +
+                  $"pessoa(s) em {FormatWhen(reservation.StartsAtUtc)} " +
+                  $"({reservation.DurationMinutes} min) em {lot.Name}. " +
+                  "Confirme ou recuse em Reservas.",
+            $"/meus-locais/{lot.Id}/reservas", lot.Id, reservation.Id,
+            cancellationToken);
+
+    /// <summary>Visitante cancelou a reserva: avisa o dono do local.</summary>
+    public Task NotifyReservationCancelledByVisitorAsync(
+        Reservation reservation, ParkingLot lot, string visitorName,
+        CancellationToken cancellationToken = default) =>
+        NotifyReservationAsync(
+            recipientId: lot.OwnerId, authorId: reservation.UserId,
+            TypeReservationCancelledByVisitor,
+            $"Reserva cancelada em {lot.Name}",
+            $"{visitorName} cancelou a reserva de " +
+            $"{FormatWhen(reservation.StartsAtUtc)} em {lot.Name}.",
+            $"/meus-locais/{lot.Id}/reservas", lot.Id, reservation.Id,
+            cancellationToken);
+
+    /// <summary>Dono confirmou a reserva: avisa o visitante.</summary>
+    public Task NotifyReservationConfirmedAsync(Reservation reservation,
+        ParkingLot lot, CancellationToken cancellationToken = default) =>
+        NotifyReservationAsync(
+            recipientId: reservation.UserId, authorId: lot.OwnerId,
+            TypeReservationConfirmed,
+            $"Reserva confirmada em {lot.Name}",
+            $"Sua reserva em {lot.Name} para " +
+            $"{FormatWhen(reservation.StartsAtUtc)} " +
+            $"({reservation.DurationMinutes} min, {reservation.PartySize} " +
+            "pessoa(s)) foi confirmada. Te esperamos!",
+            "/minhas-reservas", lot.Id, reservation.Id, cancellationToken);
+
+    /// <summary>Dono recusou a reserva (com motivo): avisa o visitante.</summary>
+    public Task NotifyReservationRejectedAsync(Reservation reservation,
+        ParkingLot lot, string? reason,
+        CancellationToken cancellationToken = default) =>
+        NotifyReservationAsync(
+            recipientId: reservation.UserId, authorId: lot.OwnerId,
+            TypeReservationRejected,
+            $"Reserva recusada em {lot.Name}",
+            $"Sua reserva em {lot.Name} para " +
+            $"{FormatWhen(reservation.StartsAtUtc)} não pôde ser aceita." +
+            ReasonSuffix(reason) +
+            " Tente outro horário em Minhas reservas.",
+            "/minhas-reservas", lot.Id, reservation.Id, cancellationToken);
+
+    /// <summary>Dono cancelou a reserva (motivo opcional): avisa o visitante.</summary>
+    public Task NotifyReservationCancelledByOwnerAsync(
+        Reservation reservation, ParkingLot lot, string? reason,
+        CancellationToken cancellationToken = default) =>
+        NotifyReservationAsync(
+            recipientId: reservation.UserId, authorId: lot.OwnerId,
+            TypeReservationCancelledByOwner,
+            $"Reserva cancelada em {lot.Name}",
+            $"Sua reserva em {lot.Name} para " +
+            $"{FormatWhen(reservation.StartsAtUtc)} foi cancelada pelo " +
+            "local." + ReasonSuffix(reason),
+            "/minhas-reservas", lot.Id, reservation.Id, cancellationToken);
+
+    /// <summary>
+    /// Núcleo dos avisos de reserva: um destinatário só, nunca o autor
+    /// da ação, nunca conta bloqueada nem com a preferência de reservas
+    /// desligada; dedupe por reserva+tipo (índice único da central).
+    /// </summary>
+    private async Task NotifyReservationAsync(Guid recipientId, Guid authorId,
+        string type, string title, string body, string linkUrl, Guid placeId,
+        Guid reservationId, CancellationToken cancellationToken)
+    {
+        if (recipientId == authorId)
+            return;
+        var recipient = await users.GetByIdAsync(recipientId, cancellationToken);
+        if (recipient is null || recipient.IsBlocked
+            || !recipient.NotifyReservations)
+            return;
+        await SaveAndPushAsync([UserNotification.Create(
+            recipientId, type, CategoryReservations, title, body, linkUrl,
+            placeId, $"{type}:{reservationId}", NowUtc())],
+            cancellationToken);
+    }
+
+    /// <summary>Quando a reserva acontece, em português e no fuso de SP.</summary>
+    private static string FormatWhen(DateTime startsAtUtc)
+    {
+        var local = TimeZoneInfo.ConvertTimeFromUtc(
+            DateTime.SpecifyKind(startsAtUtc, DateTimeKind.Utc),
+            SaoPauloTimeZone);
+        return local.ToString("dd/MM/yyyy 'às' HH:mm",
+            CultureInfo.InvariantCulture);
+    }
+
+    // ----- geração: agenda de eventos -----
+
+    /// <summary>
+    /// Evento da agenda que acabou de ficar ativo (criado ativo ou
+    /// reativado) em local aprovado: avisa quem favoritou, exceto o
+    /// dono. Local não aprovado não gera (a agenda ainda não aparece
+    /// para ninguém) e aprovar o local depois não gera retroativo — o
+    /// aviso só nasce na criação/reativação do evento. Dedupe por
+    /// conta+evento: reativar de novo não duplica.
+    /// </summary>
+    public async Task NotifyPlaceEventActivatedAsync(ParkingLot lot,
+        PlaceEvent placeEvent, CancellationToken cancellationToken = default)
+    {
+        if (lot.ApprovalStatus != PlaceApprovalStatus.Approved || !lot.IsActive)
+            return;
+        var dedupeKey = PlaceEventNewDedupeKey(placeEvent.Id);
+        var recipientIds = await notifications.ListEventRecipientIdsAsync(
+            lot.Id, lot.OwnerId, dedupeKey, cancellationToken);
+        if (recipientIds.Count == 0)
+            return;
+        var now = NowUtc();
+        await SaveAndPushAsync(recipientIds.Select(userId => UserNotification.Create(
+            userId, TypePlaceEventNew, CategoryEvents,
+            $"Novo evento em {lot.Name}",
+            $"\"{placeEvent.Title}\" em {lot.Name}: {WhenLabel(placeEvent)}. " +
+            "Confira a agenda do local!",
+            $"/local/{lot.Id}", lot.Id, dedupeKey, now)).ToList(),
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// Quando o evento acontece, em português: "toda sexta às 18:00" no
+    /// semanal; "no dia 31/12/2026 às 22:00" no único.
+    /// </summary>
+    private static string WhenLabel(PlaceEvent placeEvent)
+    {
+        var start = PlaceEventService.Format(placeEvent.StartTime);
+        if (placeEvent.Recurrence == PlaceEventRecurrence.Weekly
+            && placeEvent.Weekday is { } weekday)
+            return $"toda {WeekdayLabel(weekday)} às {start}";
+        var date = placeEvent.EventDate?.ToString(
+            "dd/MM/yyyy", CultureInfo.InvariantCulture);
+        return date is null ? $"às {start}" : $"no dia {date} às {start}";
+    }
+
+    private static string WeekdayLabel(DayOfWeek weekday) => weekday switch
+    {
+        DayOfWeek.Sunday => "domingo",
+        DayOfWeek.Monday => "segunda",
+        DayOfWeek.Tuesday => "terça",
+        DayOfWeek.Wednesday => "quarta",
+        DayOfWeek.Thursday => "quinta",
+        DayOfWeek.Friday => "sexta",
+        _ => "sábado",
+    };
+
+    // ----- geração: movimento/vagas -----
+
+    /// <summary>Quiosque/bar que acabou de ficar tranquilo (transição para quiet).</summary>
+    public async Task NotifyPlaceQuietAsync(ParkingLot lot,
+        CancellationToken cancellationToken = default)
+    {
+        var recipientIds = await MovementRecipientsAsync(
+            lot, TypePlaceQuiet, cancellationToken);
+        if (recipientIds.Count == 0)
+            return;
+        var now = NowUtc();
+        await SaveAndPushAsync(recipientIds.Select(userId => UserNotification.Create(
+            userId, TypePlaceQuiet, CategoryMovement,
+            $"{lot.Name} está tranquilo agora",
+            $"O movimento em {lot.Name} caiu para tranquilo. Bom momento para ir!",
+            $"/local/{lot.Id}", lot.Id, dedupeKey: null, now)).ToList(),
+            cancellationToken);
+    }
+
+    /// <summary>Estacionamento que estava com 0 vagas e voltou a ter vaga.</summary>
+    public async Task NotifySpotsAvailableAsync(ParkingLot lot, int availableSpots,
+        CancellationToken cancellationToken = default)
+    {
+        var recipientIds = await MovementRecipientsAsync(
+            lot, TypeSpotsAvailable, cancellationToken);
+        if (recipientIds.Count == 0)
+            return;
+        var now = NowUtc();
+        await SaveAndPushAsync(recipientIds.Select(userId => UserNotification.Create(
+            userId, TypeSpotsAvailable, CategoryMovement,
+            $"Vagas livres em {lot.Name}",
+            availableSpots == 1
+                ? $"{lot.Name} voltou a ter vaga livre (1 agora)."
+                : $"{lot.Name} voltou a ter vagas livres ({availableSpots} agora).",
+            $"/local/{lot.Id}", lot.Id, dedupeKey: null, now)).ToList(),
+            cancellationToken);
+    }
+
+    private Task<IReadOnlyList<Guid>> MovementRecipientsAsync(ParkingLot lot,
+        string type, CancellationToken cancellationToken) =>
+        notifications.ListMovementRecipientIdsAsync(
+            lot.Id, lot.OwnerId, type, NowUtc() - MovementAntiSpamWindow,
+            cancellationToken);
+
+    // ----- geração: decisões da administração -----
+
+    /// <summary>Decisão sobre a solicitação de dono, para o solicitante.</summary>
+    public async Task NotifyOwnerRequestDecisionAsync(User user, bool approved,
+        string? reason, CancellationToken cancellationToken = default)
+    {
+        if (!user.NotifyDecisions || user.IsBlocked)
+            return;
+        var establishment = user.OwnerRequestEstablishmentName;
+        var notification = approved
+            ? UserNotification.Create(user.Id, TypeOwnerRequestApproved,
+                CategoryDecisions,
+                "Acesso de dono aprovado",
+                establishment is null
+                    ? "Sua solicitação de dono foi aprovada. " +
+                      "Já pode cadastrar seu estabelecimento na Maré."
+                    : $"Sua solicitação para {establishment} foi aprovada. " +
+                      "Já pode cadastrar seu estabelecimento na Maré.",
+                "/meus-locais", placeId: null, dedupeKey: null, NowUtc())
+            : UserNotification.Create(user.Id, TypeOwnerRequestRejected,
+                CategoryDecisions,
+                "Solicitação de dono recusada",
+                (establishment is null
+                    ? "Sua solicitação de dono não foi aprovada desta vez."
+                    : $"Sua solicitação para {establishment} não foi aprovada desta vez.")
+                + ReasonSuffix(reason)
+                + " Você pode ajustar os dados e reenviar em Minha conta.",
+                "/conta", placeId: null, dedupeKey: null, NowUtc());
+        await SaveAndPushAsync([notification], cancellationToken);
+    }
+
+    /// <summary>
+    /// Decisão sobre um local, para o dono dele. <paramref name="type"/>
+    /// é placeApproved (aprovação ou reativação — <paramref name="reactivated"/>
+    /// troca o texto), placeRejected ou placeSuspended.
+    /// </summary>
+    public async Task NotifyPlaceDecisionAsync(ParkingLot lot, string type,
+        string? reason, bool reactivated = false,
+        CancellationToken cancellationToken = default)
+    {
+        var owner = lot.Owner
+            ?? await users.GetByIdAsync(lot.OwnerId, cancellationToken);
+        if (owner is null || !owner.NotifyDecisions || owner.IsBlocked)
+            return;
+        var (title, body) = type switch
+        {
+            TypePlaceApproved when reactivated => (
+                "Local de volta ao ar",
+                $"{lot.Name} foi reativado e voltou a aparecer na busca da Maré."),
+            TypePlaceApproved => (
+                "Local aprovado",
+                $"{lot.Name} foi aprovado e já aparece na busca da Maré."),
+            TypePlaceRejected => (
+                "Local recusado",
+                $"{lot.Name} não foi aprovado." + ReasonSuffix(reason) +
+                " Ajuste o cadastro e reenvie para análise."),
+            TypePlaceSuspended => (
+                "Local suspenso",
+                $"{lot.Name} foi suspenso e saiu da busca da Maré." +
+                ReasonSuffix(reason)),
+            _ => throw new ArgumentOutOfRangeException(nameof(type), type,
+                "Tipo de decisão de local desconhecido."),
+        };
+        await SaveAndPushAsync([UserNotification.Create(
+            owner.Id, type, CategoryDecisions, title, body,
+            "/meus-locais", lot.Id, dedupeKey: null, NowUtc())],
+            cancellationToken);
+    }
+
+    private static string ReasonSuffix(string? reason) =>
+        string.IsNullOrWhiteSpace(reason) ? string.Empty : $" Motivo: {reason.Trim()}";
+
+    /// <summary>
+    /// Ponto único de gravação + tempo real de TODOS os avisos: grava a
+    /// leva e, só depois da gravação, empurra um notificationCreated
+    /// para cada conta dona de aviso novo, com o unreadCount já
+    /// contando a leva inteira. Se a gravação perder a corrida de
+    /// dedupe (TrySaveChanges false: outro fluxo gravou o mesmo aviso),
+    /// nada é empurrado daqui — quem gravou empurra o dele, e o badge
+    /// nunca conta aviso duplicado. Falha de push nunca volta para cá
+    /// (contrato do IRealtimeNotifier: best-effort, só log).
+    /// </summary>
+    private async Task SaveAndPushAsync(
+        IReadOnlyList<UserNotification> created,
+        CancellationToken cancellationToken)
+    {
+        if (created.Count == 0)
+            return;
+        notifications.AddRange(created);
+        if (!await notifications.TrySaveChangesAsync(cancellationToken))
+            return;
+        // Uma contagem por conta da leva (o couponExpiring pode gerar
+        // vários avisos da mesma conta de uma vez; todos levam o
+        // contador final, já atualizado).
+        foreach (var byUser in created.GroupBy(n => n.UserId))
+        {
+            var unreadCount = await notifications.CountUnreadAsync(
+                byUser.Key, cancellationToken);
+            foreach (var notification in byUser)
+                await realtime.NotifyNotificationCreatedAsync(
+                    byUser.Key,
+                    new NotificationCreatedPayload(
+                        notification.Id, notification.Category,
+                        notification.Title, unreadCount),
+                    cancellationToken);
+        }
+    }
+
+    // ----- preguiçoso: cupom vencendo + retenção -----
+
+    /// <summary>
+    /// Antes de listar/contar: gera os couponExpiring que faltam e aplica
+    /// a retenção. Idempotente (dedupe por claim + índice único) e sem
+    /// quebrar a listagem se outra chamada gerar o mesmo aviso ao mesmo
+    /// tempo — o TrySaveChanges absorve a colisão de dedupe.
+    /// </summary>
+    private async Task PrepareAsync(User user, CancellationToken cancellationToken)
+    {
+        var now = NowUtc();
+        if (user.NotifyCoupons)
+            await GenerateExpiringCouponNoticesAsync(user.Id, now, cancellationToken);
+        await ApplyRetentionAsync(user.Id, now, cancellationToken);
+    }
+
+    private async Task GenerateExpiringCouponNoticesAsync(Guid userId, DateTime nowUtc,
+        CancellationToken cancellationToken)
+    {
+        var claims = await notifications.ListExpiringClaimsAsync(
+            userId, nowUtc, nowUtc + CouponExpiringWindow, cancellationToken);
+        if (claims.Count == 0)
+            return;
+        var existing = (await notifications.ListExistingDedupeKeysAsync(
+                userId, claims.Select(c => CouponExpiringDedupeKey(c.Id)).ToList(),
+                cancellationToken))
+            .ToHashSet();
+        var fresh = claims
+            .Where(c => !existing.Contains(CouponExpiringDedupeKey(c.Id)))
+            .ToList();
+        if (fresh.Count == 0)
+            return;
+        await SaveAndPushAsync(fresh.Select(claim => UserNotification.Create(
+            userId, TypeCouponExpiring, CategoryCoupons,
+            "Seu cupom está vencendo",
+            $"\"{claim.Campaign!.Title}\" em {claim.ParkingLot!.Name} vence " +
+            $"{FormatExpiry(claim.Campaign.EndsAtUtc)}. Use antes que expire!",
+            "/meus-cupons", claim.ParkingLotId,
+            CouponExpiringDedupeKey(claim.Id), nowUtc)).ToList(),
+            cancellationToken);
+    }
+
+    private async Task ApplyRetentionAsync(Guid userId, DateTime nowUtc,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await notifications.DeleteReadOlderThanAsync(
+                userId, nowUtc - ReadRetention, cancellationToken);
+            await notifications.TrimToLatestAsync(
+                userId, MaxKeptPerUser, cancellationToken);
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            // Retenção é faxina preguiçosa: se falhar agora, a próxima
+            // listagem tenta de novo — nunca quebra a central por isso.
+        }
+    }
+
+    private static string CouponNewDedupeKey(Guid campaignId) =>
+        $"couponNew:{campaignId}";
+
+    private static string PlaceEventNewDedupeKey(Guid eventId) =>
+        $"placeEventNew:{eventId}";
+
+    private static string CouponExpiringDedupeKey(Guid claimId) =>
+        $"couponExpiring:{claimId}";
+
+    private static string PointsEarnedDedupeKey(Guid claimId) =>
+        $"pointsEarned:{claimId}";
+
+    private static string FormatExpiry(DateTime endsAtUtc)
+    {
+        var local = TimeZoneInfo.ConvertTimeFromUtc(
+            DateTime.SpecifyKind(endsAtUtc, DateTimeKind.Utc), SaoPauloTimeZone);
+        return "em " + local.ToString("dd/MM 'às' HH:mm", CultureInfo.InvariantCulture);
+    }
+
+    private static NotificationResponse ToResponse(UserNotification notification) => new(
+        notification.Id, notification.Type, notification.Category,
+        notification.Title, notification.Body, notification.LinkUrl,
+        notification.PlaceId,
+        AsUtc(notification.CreatedAtUtc), AsUtc(notification.ReadAtUtc),
+        notification.ReadAtUtc is not null);
+
+    private async Task<User> GetUserOrThrowAsync(Guid userId,
+        CancellationToken cancellationToken) =>
+        await users.GetByIdAsync(userId, cancellationToken)
+        ?? throw new InvalidCredentialsException(
+            "Sua sessão não é mais válida. Entre novamente.");
+
+    private static DateTime AsUtc(DateTime value) => value.Kind switch
+    {
+        DateTimeKind.Utc => value,
+        DateTimeKind.Local => value.ToUniversalTime(),
+        _ => DateTime.SpecifyKind(value, DateTimeKind.Utc),
+    };
+
+    private static DateTime? AsUtc(DateTime? value) =>
+        value is { } date ? AsUtc(date) : null;
+
+    private DateTime NowUtc() => timeProvider.GetUtcNow().UtcDateTime;
+}

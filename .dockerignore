@@ -1,0 +1,15 @@
+# Fora do contexto de build da imagem de produção.
+**/bin
+**/obj
+.vs
+.idea
+.git
+*.user
+# Configuração local e segredos NUNCA entram na imagem:
+# em produção tudo vem de variáveis de ambiente (ver parking-deploy).
+**/appsettings.Development.json
+**/appsettings.Production.json
+.env
+# Fotos são dado de runtime (volume), não parte da imagem.
+src/Parking.Api/wwwroot/uploads/**
+!src/Parking.Api/wwwroot/uploads/.gitkeep

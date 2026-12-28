@@ -21,6 +21,7 @@ public class ExceptionHandlingMiddleware(RequestDelegate next, ILogger<Exception
                 NotFoundException => (HttpStatusCode.NotFound, exception.Message),
                 ConflictException => (HttpStatusCode.Conflict, exception.Message),
                 InvalidCredentialsException => (HttpStatusCode.Unauthorized, exception.Message),
+                ForbiddenException => (HttpStatusCode.Forbidden, exception.Message),
                 ValidationException => (HttpStatusCode.BadRequest, exception.Message),
                 // Ex.: upload acima do limite de tamanho do corpo da requisição.
                 BadHttpRequestException => (HttpStatusCode.BadRequest,
@@ -34,7 +35,16 @@ public class ExceptionHandlingMiddleware(RequestDelegate next, ILogger<Exception
 
             context.Response.StatusCode = (int)statusCode;
             context.Response.ContentType = "application/json";
-            await context.Response.WriteAsync(JsonSerializer.Serialize(new { error = message }));
+            // Exclusão de conta com locais: além do erro, quantos locais
+            // seriam apagados, para o front pedir a confirmação certa.
+            var body = exception is DeleteAccountPlacesConflictException placesConflict
+                ? JsonSerializer.Serialize(new
+                {
+                    error = message,
+                    placesCount = placesConflict.PlacesCount,
+                })
+                : JsonSerializer.Serialize(new { error = message });
+            await context.Response.WriteAsync(body);
         }
     }
 }

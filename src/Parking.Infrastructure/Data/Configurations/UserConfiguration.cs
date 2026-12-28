@@ -1,19 +1,83 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using Parking.Domain.Entities;
 
 namespace Parking.Infrastructure.Data.Configurations;
 
 public class UserConfiguration : IEntityTypeConfiguration<User>
 {
+    // Status do acesso de dono gravado como texto com os códigos da API
+    // ("none"/"pending"/"approved"/"rejected"), mesmo padrão da aprovação
+    // de local em ParkingLotConfiguration.
+    private static readonly ValueConverter<OwnerAccessStatus, string>
+        OwnerAccessStatusConverter = new(
+            status => status == OwnerAccessStatus.Pending ? "pending"
+                : status == OwnerAccessStatus.Approved ? "approved"
+                : status == OwnerAccessStatus.Rejected ? "rejected"
+                : "none",
+            code => code == "pending" ? OwnerAccessStatus.Pending
+                : code == "approved" ? OwnerAccessStatus.Approved
+                : code == "rejected" ? OwnerAccessStatus.Rejected
+                : OwnerAccessStatus.None);
+
+    // Tipo pretendido na solicitação de dono, também como código da API;
+    // null = nunca solicitou.
+    private static readonly ValueConverter<PlaceType?, string?>
+        OwnerRequestPlaceTypeConverter = new(
+            type => type == PlaceType.BeachKiosk ? "beachKiosk"
+                : type == PlaceType.Bar ? "bar"
+                : type == PlaceType.Parking ? "parking"
+                : null,
+            code => code == "beachKiosk" ? PlaceType.BeachKiosk
+                : code == "bar" ? PlaceType.Bar
+                : code == "parking" ? PlaceType.Parking
+                : null);
+
     public void Configure(EntityTypeBuilder<User> builder)
     {
-        builder.ToTable("Users");
+        // Saldo de pontos nunca negativo — última rede depois do lock
+        // da linha do usuário nas trocas simultâneas. A sintaxe aqui é a
+        // do SQL Server; no PostgreSQL o ParkingDbContext reescreve com
+        // aspas, mesmo desenho da check constraint de vagas.
+        builder.ToTable("Users", table => table.HasCheckConstraint(
+            "CK_Users_PointsBalance_NonNegative", "[PointsBalance] >= 0"));
         builder.HasKey(u => u.Id);
         builder.Property(u => u.Name).HasMaxLength(120).IsRequired();
         builder.Property(u => u.Email).HasMaxLength(180).IsRequired();
         builder.HasIndex(u => u.Email).IsUnique();
         builder.Property(u => u.PasswordHash).HasMaxLength(300).IsRequired();
         builder.Property(u => u.CreatedAt).IsRequired();
+        builder.Property(u => u.IsBlocked).HasDefaultValue(false).IsRequired();
+        builder.Property(u => u.BlockedAtUtc);
+        // Acesso de dono: contas anteriores nascem "none" pelo default da
+        // coluna; quem já tinha local vira "approved" no UPDATE de
+        // grandfather da migration AddOwnerAccess. A última solicitação
+        // fica na própria conta (sem tabela separada).
+        builder.Property(u => u.OwnerAccessStatus)
+            .HasConversion(OwnerAccessStatusConverter)
+            .HasMaxLength(20).HasDefaultValue(OwnerAccessStatus.None).IsRequired();
+        builder.HasIndex(u => u.OwnerAccessStatus);
+        builder.Property(u => u.OwnerRequestEstablishmentName).HasMaxLength(120);
+        builder.Property(u => u.OwnerRequestPlaceType)
+            .HasConversion(OwnerRequestPlaceTypeConverter).HasMaxLength(20);
+        builder.Property(u => u.OwnerRequestCity).HasMaxLength(80);
+        builder.Property(u => u.OwnerRequestPhone).HasMaxLength(20);
+        builder.Property(u => u.OwnerRejectionReason).HasMaxLength(500);
+        builder.Property(u => u.OwnerRequestedAtUtc);
+        builder.Property(u => u.OwnerReviewedAtUtc);
+
+        // Preferências da central de alertas: nascem ligadas (default no
+        // banco para as contas existentes entrarem recebendo avisos).
+        builder.Property(u => u.NotifyCoupons).HasDefaultValue(true).IsRequired();
+        builder.Property(u => u.NotifyMovement).HasDefaultValue(true).IsRequired();
+        builder.Property(u => u.NotifyDecisions).HasDefaultValue(true).IsRequired();
+        builder.Property(u => u.NotifyEvents).HasDefaultValue(true).IsRequired();
+        builder.Property(u => u.NotifyPoints).HasDefaultValue(true).IsRequired();
+        builder.Property(u => u.NotifyReservations).HasDefaultValue(true).IsRequired();
+
+        // Saldo materializado de pontos de fidelidade (earn − spend do
+        // livro-razão); contas existentes nascem zeradas pelo default.
+        builder.Property(u => u.PointsBalance).HasDefaultValue(0).IsRequired();
     }
 }

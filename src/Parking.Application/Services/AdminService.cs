@@ -1,0 +1,442 @@
+using Microsoft.Extensions.Logging;
+using Parking.Application.Common;
+using Parking.Application.Dtos;
+using Parking.Application.Interfaces;
+using Parking.Domain.Entities;
+
+namespace Parking.Application.Services;
+
+/// <summary>
+/// Administração da Maré (/admin-api): fila de aprovação de locais,
+/// suspensão/reativação, fila de solicitações de acesso de dono,
+/// usuários e bloqueio. Quem é admin vem só da configuração do servidor
+/// (<see cref="AdminOptions"/>, seção Admin do appsettings / variáveis
+/// Admin__Emails__0...): o servidor é a autoridade e responde 403 para
+/// qualquer outra conta — inclusive o dono tentando aprovar o próprio
+/// local ou a própria solicitação de dono.
+///
+/// Decisão sobre local (aprovar/recusar/suspender) e sobre solicitação
+/// de dono (aprovar/recusar) avisa a conta por e-mail via
+/// <see cref="IEmailSender"/>; sem SMTP nada quebra (em Development o
+/// aviso sai no console da API) e falha de envio não desfaz a decisão.
+/// </summary>
+public class AdminService(
+    IUserRepository users,
+    IParkingLotRepository parkingLots,
+    ICouponRepository coupons,
+    IReviewRepository reviews,
+    IPointsRepository points,
+    IReservationRepository reservations,
+    ParkingLotService parkingLotService,
+    AccountService accountService,
+    NotificationService notificationService,
+    IEmailSender emailSender,
+    AdminOptions adminOptions,
+    TimeProvider timeProvider,
+    ILogger<AdminService> logger)
+{
+    /// <summary>True se o e-mail está na lista de administradores do servidor.</summary>
+    public bool IsAdmin(string? email) => adminOptions.IsAdmin(email);
+
+    /// <summary>
+    /// Garante que a conta do JWT é administradora; senão 403. A conta é
+    /// relida do banco (token de conta excluída/bloqueada não administra).
+    /// </summary>
+    public async Task<User> RequireAdminAsync(Guid userId,
+        CancellationToken cancellationToken = default)
+    {
+        var user = await users.GetByIdAsync(userId, cancellationToken);
+        if (user is null || user.IsBlocked || !adminOptions.IsAdmin(user.Email))
+            throw new ForbiddenException(
+                "Esta área é só para a administração da Maré.");
+        return user;
+    }
+
+    public async Task<AdminSummaryResponse> SummaryAsync(Guid adminId,
+        CancellationToken cancellationToken = default)
+    {
+        await RequireAdminAsync(adminId, cancellationToken);
+        var byStatus = await parkingLots.CountByApprovalStatusAsync(cancellationToken);
+        var (claimed, redeemed) = await coupons.TotalsAsync(cancellationToken);
+        return new AdminSummaryResponse(
+            await users.CountAllAsync(cancellationToken),
+            new AdminPlacesByStatusResponse(
+                byStatus.GetValueOrDefault(PlaceApprovalStatus.Pending),
+                byStatus.GetValueOrDefault(PlaceApprovalStatus.Approved),
+                byStatus.GetValueOrDefault(PlaceApprovalStatus.Rejected),
+                byStatus.GetValueOrDefault(PlaceApprovalStatus.Suspended)),
+            claimed, redeemed,
+            await users.CountPendingOwnerRequestsAsync(cancellationToken),
+            await points.TotalInCirculationAsync(cancellationToken),
+            await reservations.CountPendingAsync(
+                timeProvider.GetUtcNow().UtcDateTime, cancellationToken));
+    }
+
+    public async Task<IReadOnlyList<AdminPlaceResponse>> ListPlacesAsync(Guid adminId,
+        string? status, string? search, CancellationToken cancellationToken = default)
+    {
+        await RequireAdminAsync(adminId, cancellationToken);
+        var lots = await parkingLots.ListForAdminAsync(
+            ParseStatus(status), search, cancellationToken);
+        var result = new List<AdminPlaceResponse>(lots.Count);
+        foreach (var lot in lots)
+            result.Add(await ToAdminPlaceAsync(lot, cancellationToken));
+        return result;
+    }
+
+    public async Task<AdminPlaceResponse> GetPlaceAsync(Guid adminId, Guid id,
+        CancellationToken cancellationToken = default)
+    {
+        await RequireAdminAsync(adminId, cancellationToken);
+        return await ToAdminPlaceAsync(
+            await GetPlaceOrThrowAsync(id, cancellationToken), cancellationToken);
+    }
+
+    /// <summary>Aprova o local: entra no ar com selo "Local verificado".</summary>
+    public async Task<AdminPlaceResponse> ApproveAsync(Guid adminId, Guid id,
+        CancellationToken cancellationToken = default)
+    {
+        await RequireAdminAsync(adminId, cancellationToken);
+        var lot = await GetPlaceOrThrowAsync(id, cancellationToken);
+        lot.Approve(NowUtc());
+        await parkingLots.SaveChangesAsync(cancellationToken);
+        await NotifyOwnerAsync(lot, "approved",
+            NotificationService.TypePlaceApproved, reason: null, cancellationToken);
+        return await ToAdminPlaceAsync(lot, cancellationToken);
+    }
+
+    /// <summary>Recusa com motivo obrigatório; dono corrige e reenvia.</summary>
+    public async Task<AdminPlaceResponse> RejectAsync(Guid adminId, Guid id,
+        AdminReasonRequest request, CancellationToken cancellationToken = default)
+    {
+        await RequireAdminAsync(adminId, cancellationToken);
+        var reason = request.Reason?.Trim();
+        if (string.IsNullOrWhiteSpace(reason))
+            throw new ValidationException(
+                "Informe o motivo da recusa para o dono saber o que corrigir.");
+        if (reason.Length > 500)
+            throw new ValidationException("O motivo deve ter no máximo 500 caracteres.");
+        var lot = await GetPlaceOrThrowAsync(id, cancellationToken);
+        lot.Reject(reason, NowUtc());
+        await parkingLots.SaveChangesAsync(cancellationToken);
+        await NotifyOwnerAsync(lot, "rejected",
+            NotificationService.TypePlaceRejected, reason, cancellationToken);
+        return await ToAdminPlaceAsync(lot, cancellationToken);
+    }
+
+    /// <summary>Suspende um local aprovado (some do público; motivo opcional).</summary>
+    public async Task<AdminPlaceResponse> SuspendAsync(Guid adminId, Guid id,
+        AdminReasonRequest request, CancellationToken cancellationToken = default)
+    {
+        await RequireAdminAsync(adminId, cancellationToken);
+        var reason = string.IsNullOrWhiteSpace(request.Reason)
+            ? null : request.Reason.Trim();
+        if (reason is { Length: > 500 })
+            throw new ValidationException("O motivo deve ter no máximo 500 caracteres.");
+        var lot = await GetPlaceOrThrowAsync(id, cancellationToken);
+        lot.Suspend(reason, NowUtc());
+        await parkingLots.SaveChangesAsync(cancellationToken);
+        await NotifyOwnerAsync(lot, "suspended",
+            NotificationService.TypePlaceSuspended, reason, cancellationToken);
+        return await ToAdminPlaceAsync(lot, cancellationToken);
+    }
+
+    /// <summary>Reativa um local suspenso (volta ao ar).</summary>
+    public async Task<AdminPlaceResponse> ReactivateAsync(Guid adminId, Guid id,
+        CancellationToken cancellationToken = default)
+    {
+        await RequireAdminAsync(adminId, cancellationToken);
+        var lot = await GetPlaceOrThrowAsync(id, cancellationToken);
+        lot.Reactivate(NowUtc());
+        await parkingLots.SaveChangesAsync(cancellationToken);
+        await NotifyOwnerAsync(lot, "approved",
+            NotificationService.TypePlaceApproved, reason: null, cancellationToken,
+            reactivated: true);
+        return await ToAdminPlaceAsync(lot, cancellationToken);
+    }
+
+    /// <summary>
+    /// Fila de solicitações de acesso de dono: status omitido é a fila
+    /// pending (mais antigas primeiro); "approved"/"rejected" mostram o
+    /// histórico de decisões. Valor fora da lista é 400.
+    /// </summary>
+    public async Task<IReadOnlyList<AdminOwnerRequestResponse>> ListOwnerRequestsAsync(
+        Guid adminId, string? status, CancellationToken cancellationToken = default)
+    {
+        await RequireAdminAsync(adminId, cancellationToken);
+        var requests = await users.ListOwnerRequestsAsync(
+            ParseOwnerRequestStatus(status), cancellationToken);
+        return requests.Select(ToAdminOwnerRequest).ToList();
+    }
+
+    /// <summary>
+    /// Aprova o acesso de dono: a conta passa a poder cadastrar locais.
+    /// Só de pending (senão 400); conta inexistente ou sem solicitação é
+    /// 404. Avisa o solicitante por e-mail.
+    /// </summary>
+    public async Task<AdminOwnerRequestResponse> ApproveOwnerRequestAsync(
+        Guid adminId, Guid userId, CancellationToken cancellationToken = default)
+    {
+        await RequireAdminAsync(adminId, cancellationToken);
+        var user = await GetOwnerRequestOrThrowAsync(userId, cancellationToken);
+        RequirePendingOwnerRequest(user);
+        user.ApproveOwnerAccess(NowUtc());
+        await users.SaveChangesAsync(cancellationToken);
+        // Central de alertas + e-mail (os dois canais da decisão).
+        await notificationService.NotifyOwnerRequestDecisionAsync(
+            user, approved: true, reason: null, cancellationToken);
+        await emailSender.SendOwnerRequestDecisionAsync(
+            user.Email, user.Name,
+            user.OwnerRequestEstablishmentName ?? string.Empty,
+            "approved", reason: null, cancellationToken);
+        return ToAdminOwnerRequest(user);
+    }
+
+    /// <summary>
+    /// Recusa o acesso de dono com motivo obrigatório (sem motivo é 400);
+    /// a conta pode corrigir e reenviar pela área da conta. Só de pending
+    /// (senão 400); conta inexistente ou sem solicitação é 404. Avisa o
+    /// solicitante por e-mail, com o motivo.
+    /// </summary>
+    public async Task<AdminOwnerRequestResponse> RejectOwnerRequestAsync(
+        Guid adminId, Guid userId, AdminReasonRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        await RequireAdminAsync(adminId, cancellationToken);
+        var reason = request.Reason?.Trim();
+        if (string.IsNullOrWhiteSpace(reason))
+            throw new ValidationException(
+                "Informe o motivo da recusa para o solicitante saber o que ajustar.");
+        if (reason.Length > 500)
+            throw new ValidationException("O motivo deve ter no máximo 500 caracteres.");
+        var user = await GetOwnerRequestOrThrowAsync(userId, cancellationToken);
+        RequirePendingOwnerRequest(user);
+        user.RejectOwnerAccess(reason, NowUtc());
+        await users.SaveChangesAsync(cancellationToken);
+        await notificationService.NotifyOwnerRequestDecisionAsync(
+            user, approved: false, reason, cancellationToken);
+        await emailSender.SendOwnerRequestDecisionAsync(
+            user.Email, user.Name,
+            user.OwnerRequestEstablishmentName ?? string.Empty,
+            "rejected", reason, cancellationToken);
+        return ToAdminOwnerRequest(user);
+    }
+
+    public async Task<IReadOnlyList<AdminUserResponse>> ListUsersAsync(Guid adminId,
+        string? search, CancellationToken cancellationToken = default)
+    {
+        await RequireAdminAsync(adminId, cancellationToken);
+        var found = await users.ListForAdminAsync(search, cancellationToken);
+        var result = new List<AdminUserResponse>(found.Count);
+        foreach (var user in found)
+            result.Add(await ToAdminUserAsync(user, cancellationToken));
+        return result;
+    }
+
+    /// <summary>
+    /// Bloqueia a conta: não loga mais e token já emitido é recusado.
+    /// Cupons já pegos continuam validáveis pelo código num local
+    /// aprovado (o código é do aparelho/conta, quem valida é o dono do
+    /// local) e avaliações já feitas permanecem; o que para é entrar,
+    /// gerenciar locais e agir logado. Administrador não pode ser
+    /// bloqueado por aqui (tire o e-mail da configuração do servidor).
+    /// </summary>
+    public async Task<AdminUserResponse> BlockUserAsync(Guid adminId, Guid id,
+        CancellationToken cancellationToken = default)
+    {
+        await RequireAdminAsync(adminId, cancellationToken);
+        var user = await GetUserOrThrowAsync(id, cancellationToken);
+        if (adminOptions.IsAdmin(user.Email))
+            throw new ValidationException(
+                "Conta administradora não pode ser bloqueada pelo painel. " +
+                "Remova o e-mail da configuração Admin do servidor.");
+        user.Block(NowUtc());
+        await users.SaveChangesAsync(cancellationToken);
+        return await ToAdminUserAsync(user, cancellationToken);
+    }
+
+    public async Task<AdminUserResponse> UnblockUserAsync(Guid adminId, Guid id,
+        CancellationToken cancellationToken = default)
+    {
+        await RequireAdminAsync(adminId, cancellationToken);
+        var user = await GetUserOrThrowAsync(id, cancellationToken);
+        user.Unblock();
+        await users.SaveChangesAsync(cancellationToken);
+        return await ToAdminUserAsync(user, cancellationToken);
+    }
+
+    /// <summary>
+    /// Exclui a conta de um usuário pela administração
+    /// (POST /admin-api/users/{id}/delete) — irreversível; para abuso
+    /// do dia a dia, bloquear continua sendo a ferramenta reversível.
+    /// Travas no servidor: só admin (403; anônimo nem chega aqui, é
+    /// 401), conta inexistente é 404, o admin não exclui a si mesmo
+    /// nem outra conta administradora (e-mail na lista Admin:Emails) e
+    /// o e-mail de confirmação digitado precisa bater com o da conta
+    /// (sem diferenciar maiúsculas), senão nada é apagado.
+    ///
+    /// Os efeitos são exatamente os da exclusão pela própria pessoa —
+    /// mesmo núcleo (<see cref="AccountService.DeleteUserAndDataAsync(User, CancellationToken)"/>):
+    /// locais e filhos apagados (arquivos de foto fora do disco),
+    /// favoritos/avisos somem, cupons pegos em locais de terceiros
+    /// desvinculados e ainda validáveis, avaliações em locais de
+    /// terceiros anonimizadas como "Visitante" mantendo a nota, tokens
+    /// de recuperação apagados, e-mail livre para cadastro novo sem
+    /// herdar dados. Token JWT já emitido da conta excluída não acha
+    /// mais a conta no banco e é recusado nas rotas autenticadas.
+    /// Fica registro de auditoria no log do servidor (quem excluiu,
+    /// quem foi excluído, quando e quantos locais).
+    /// </summary>
+    public async Task<MessageResponse> DeleteUserAsync(Guid adminId, Guid id,
+        AdminDeleteUserRequest request, CancellationToken cancellationToken = default)
+    {
+        var admin = await RequireAdminAsync(adminId, cancellationToken);
+        var user = await GetUserOrThrowAsync(id, cancellationToken);
+        if (user.Id == admin.Id)
+            throw new ValidationException(
+                "Você não pode excluir a própria conta pelo painel. " +
+                "Para encerrar a sua conta, use a área da conta.");
+        if (adminOptions.IsAdmin(user.Email))
+            throw new ValidationException(
+                "Conta administradora não pode ser excluída pelo painel. " +
+                "Remova o e-mail da configuração Admin do servidor antes.");
+        var confirmEmail = request.ConfirmEmail?.Trim();
+        if (string.IsNullOrWhiteSpace(confirmEmail)
+            || !string.Equals(confirmEmail, user.Email,
+                StringComparison.OrdinalIgnoreCase))
+            throw new ValidationException(
+                "O e-mail de confirmação não confere com o e-mail da conta. " +
+                "Nada foi excluído.");
+
+        var deletedUserId = user.Id;
+        var deletedEmail = user.Email;
+        var placesDeleted = await accountService.DeleteUserAndDataAsync(
+            user, cancellationToken);
+
+        logger.LogInformation(
+            "Conta excluída pela administração: admin {AdminId} ({AdminEmail}) " +
+            "excluiu o usuário {DeletedUserId} ({DeletedEmail}) em {DeletedAtUtc:O}; " +
+            "{PlacesDeleted} local(is) apagado(s) junto.",
+            admin.Id, admin.Email, deletedUserId, deletedEmail,
+            NowUtc(), placesDeleted);
+
+        return new MessageResponse(
+            $"Conta de {deletedEmail} excluída. Os dados dela foram apagados da Maré.");
+    }
+
+    // ----- internos -----
+
+    private DateTime NowUtc() => timeProvider.GetUtcNow().UtcDateTime;
+
+    private async Task<ParkingLot> GetPlaceOrThrowAsync(Guid id,
+        CancellationToken cancellationToken) =>
+        await parkingLots.GetForAdminAsync(id, cancellationToken)
+        ?? throw new NotFoundException("Local não encontrado.");
+
+    private async Task<User> GetUserOrThrowAsync(Guid id,
+        CancellationToken cancellationToken) =>
+        await users.GetByIdAsync(id, cancellationToken)
+        ?? throw new NotFoundException("Usuário não encontrado.");
+
+    private async Task<AdminPlaceResponse> ToAdminPlaceAsync(ParkingLot lot,
+        CancellationToken cancellationToken)
+    {
+        var owner = lot.Owner
+            ?? await users.GetByIdAsync(lot.OwnerId, cancellationToken)
+            ?? throw new NotFoundException("Local não encontrado.");
+        var place = await parkingLotService.OwnerResponseAsync(lot, cancellationToken);
+        return new AdminPlaceResponse(place,
+            new AdminPlaceOwnerResponse(owner.Id, owner.Name, owner.Email, owner.IsBlocked));
+    }
+
+    private async Task<AdminUserResponse> ToAdminUserAsync(User user,
+        CancellationToken cancellationToken) => new(
+        user.Id, user.Name, user.Email,
+        adminOptions.IsAdmin(user.Email), user.IsBlocked,
+        await parkingLots.CountByOwnerAsync(user.Id, cancellationToken),
+        user.CreatedAt.Kind == DateTimeKind.Utc
+            ? user.CreatedAt
+            : DateTime.SpecifyKind(user.CreatedAt, DateTimeKind.Utc),
+        OwnerAccess.StatusCode(user.OwnerAccessStatus),
+        await coupons.CountClaimsByUserAsync(user.Id, cancellationToken),
+        await reviews.CountByUserAsync(user.Id, cancellationToken));
+
+    /// <summary>Conta com solicitação de dono; inexistente ou sem solicitação é 404.</summary>
+    private async Task<User> GetOwnerRequestOrThrowAsync(Guid userId,
+        CancellationToken cancellationToken)
+    {
+        var user = await users.GetByIdAsync(userId, cancellationToken);
+        if (user is null || user.OwnerRequestedAtUtc is null)
+            throw new NotFoundException("Solicitação de dono não encontrada.");
+        return user;
+    }
+
+    private static void RequirePendingOwnerRequest(User user)
+    {
+        if (user.OwnerAccessStatus != OwnerAccessStatus.Pending)
+            throw new ValidationException(
+                "Esta solicitação de dono não está mais em análise " +
+                $"(status atual: \"{OwnerAccess.StatusCode(user.OwnerAccessStatus)}\").");
+    }
+
+    private static AdminOwnerRequestResponse ToAdminOwnerRequest(User user) => new(
+        user.Id, user.Name, user.Email, user.IsBlocked,
+        OwnerAccess.StatusCode(user.OwnerAccessStatus),
+        user.OwnerRequestEstablishmentName,
+        user.OwnerRequestPlaceType is { } type
+            ? OwnerAccess.PlaceTypeCode(type) : null,
+        user.OwnerRequestCity,
+        user.OwnerRequestPhone,
+        user.OwnerRejectionReason,
+        OwnerAccess.AsUtc(user.OwnerRequestedAtUtc),
+        OwnerAccess.AsUtc(user.OwnerReviewedAtUtc),
+        OwnerAccess.AsUtc(user.CreatedAt)!.Value);
+
+    private static OwnerAccessStatus ParseOwnerRequestStatus(string? status)
+    {
+        if (string.IsNullOrWhiteSpace(status))
+            return OwnerAccessStatus.Pending;
+        return status.Trim().ToLowerInvariant() switch
+        {
+            "pending" => OwnerAccessStatus.Pending,
+            "approved" => OwnerAccessStatus.Approved,
+            "rejected" => OwnerAccessStatus.Rejected,
+            _ => throw new ValidationException(
+                $"Status inválido: \"{status.Trim()}\". Valores válidos: " +
+                "\"pending\", \"approved\" ou \"rejected\"."),
+        };
+    }
+
+    /// <summary>
+    /// Avisa o dono da decisão nos dois canais: central de alertas
+    /// (categoria decisions, respeitando a preferência da conta) e o
+    /// e-mail de sempre.
+    /// </summary>
+    private async Task NotifyOwnerAsync(ParkingLot lot, string decision,
+        string notificationType, string? reason,
+        CancellationToken cancellationToken, bool reactivated = false)
+    {
+        await notificationService.NotifyPlaceDecisionAsync(
+            lot, notificationType, reason, reactivated, cancellationToken);
+        var owner = lot.Owner
+            ?? await users.GetByIdAsync(lot.OwnerId, cancellationToken);
+        if (owner is null) return;
+        await emailSender.SendPlaceReviewDecisionAsync(
+            owner.Email, owner.Name, lot.Name, decision, reason, cancellationToken);
+    }
+
+    private static PlaceApprovalStatus? ParseStatus(string? status)
+    {
+        if (string.IsNullOrWhiteSpace(status)) return null;
+        return status.Trim().ToLowerInvariant() switch
+        {
+            "pending" => PlaceApprovalStatus.Pending,
+            "approved" => PlaceApprovalStatus.Approved,
+            "rejected" => PlaceApprovalStatus.Rejected,
+            "suspended" => PlaceApprovalStatus.Suspended,
+            _ => throw new ValidationException(
+                $"Status inválido: \"{status.Trim()}\". Valores válidos: " +
+                "\"pending\", \"approved\", \"rejected\" ou \"suspended\"."),
+        };
+    }
+}

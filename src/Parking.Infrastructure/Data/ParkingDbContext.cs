@@ -3,7 +3,25 @@ using Parking.Domain.Entities;
 
 namespace Parking.Infrastructure.Data;
 
-public class ParkingDbContext(DbContextOptions<ParkingDbContext> options) : DbContext(options)
+/// <summary>
+/// Contexto base do Parking: o modelo (entidades e configurações) é um só
+/// para os dois bancos suportados. Quem muda é o provider e o conjunto de
+/// migrations, que vivem nos contextos derivados:
+///
+/// - <see cref="SqlServerParkingDbContext"/> — padrão (dev local e VPS paga),
+///   migrations em <c>Data/Migrations/SqlServer</c>;
+/// - <see cref="PostgresParkingDbContext"/> — variante gratuita Oracle ARM,
+///   migrations em <c>Data/Migrations/Postgres</c>.
+///
+/// O restante da aplicação (repositórios, seed, Program.cs) depende só desta
+/// classe base; a injeção de dependência registra a implementação certa
+/// conforme <c>Database:Provider</c> (ver DependencyInjection).
+///
+/// REGRA DE OURO: toda mudança de modelo gera migration nos DOIS providers
+/// (comandos exatos no README do backend, seção "Banco de dados: SQL Server
+/// ou PostgreSQL").
+/// </summary>
+public abstract class ParkingDbContext(DbContextOptions options) : DbContext(options)
 {
     public DbSet<User> Users => Set<User>();
     public DbSet<ParkingLot> ParkingLots => Set<ParkingLot>();
@@ -11,10 +29,94 @@ public class ParkingDbContext(DbContextOptions<ParkingDbContext> options) : DbCo
     public DbSet<Availability> Availabilities => Set<Availability>();
     public DbSet<OpeningHour> OpeningHours => Set<OpeningHour>();
     public DbSet<PasswordResetToken> PasswordResetTokens => Set<PasswordResetToken>();
+    public DbSet<ParkingLotEvent> ParkingLotEvents => Set<ParkingLotEvent>();
+    public DbSet<Review> Reviews => Set<Review>();
+    public DbSet<ParkingLotPhoto> ParkingLotPhotos => Set<ParkingLotPhoto>();
+    public DbSet<MenuCategory> MenuCategories => Set<MenuCategory>();
+    public DbSet<MenuItem> MenuItems => Set<MenuItem>();
+    public DbSet<PlaceCamera> PlaceCameras => Set<PlaceCamera>();
+    public DbSet<CouponCampaign> CouponCampaigns => Set<CouponCampaign>();
+    public DbSet<CouponClaim> CouponClaims => Set<CouponClaim>();
+    public DbSet<UserFavorite> UserFavorites => Set<UserFavorite>();
+    public DbSet<UserNotification> UserNotifications => Set<UserNotification>();
+    public DbSet<PlaceEvent> PlaceEvents => Set<PlaceEvent>();
+    public DbSet<PointTransaction> PointTransactions => Set<PointTransaction>();
+    public DbSet<Reservation> Reservations => Set<Reservation>();
+
+    /// <summary>Provider em uso, para logs (migrations, health).</summary>
+    public abstract DatabaseProvider Provider { get; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(ParkingDbContext).Assembly);
+
+        if (Provider == DatabaseProvider.Postgres)
+        {
+            // A check constraint de vagas é escrita com colchetes na
+            // configuração compartilhada (sintaxe do SQL Server, onde as
+            // migrations existentes já a gravaram assim). No PostgreSQL
+            // colchete não existe e as colunas são PascalCase entre aspas,
+            // então a mesma regra é reescrita na sintaxe dele. Só o modelo
+            // do Postgres muda — o do SQL Server continua idêntico ao das
+            // migrations já aplicadas no banco do Claudio.
+            modelBuilder.Entity<Availability>()
+                .ToTable(table => table.HasCheckConstraint(
+                    "CK_Availabilities_Range",
+                    "\"AvailableSpots\" >= 0 AND \"AvailableSpots\" <= \"TotalSpots\""));
+
+            // Mesmo motivo: o filtro dos índices únicos "um por conta"
+            // (cupom/avaliação vinculados) é escrito com colchetes na
+            // configuração compartilhada (SQL Server); no PostgreSQL a
+            // coluna PascalCase precisa de aspas. Só o modelo do Postgres
+            // muda — o do SQL Server continua idêntico ao das migrations.
+            modelBuilder.Entity<CouponClaim>()
+                .HasIndex(c => new { c.CampaignId, c.UserId }).IsUnique()
+                .HasFilter("\"UserId\" IS NOT NULL");
+            modelBuilder.Entity<Review>()
+                .HasIndex(r => new { r.ParkingLotId, r.UserId }).IsUnique()
+                .HasFilter("\"UserId\" IS NOT NULL");
+            // Idem para o dedupe da central de alertas.
+            modelBuilder.Entity<UserNotification>()
+                .HasIndex(n => new { n.UserId, n.DedupeKey }).IsUnique()
+                .HasFilter("\"DedupeKey\" IS NOT NULL");
+            // Idem para o dedupe do livro-razão de pontos (um earn e um
+            // spend por claim) e para a check constraint do saldo.
+            modelBuilder.Entity<PointTransaction>()
+                .HasIndex(t => t.CouponClaimId, "UX_PointTransactions_EarnClaim")
+                .IsUnique()
+                .HasFilter("\"CouponClaimId\" IS NOT NULL AND \"Type\" = 'earn'");
+            modelBuilder.Entity<PointTransaction>()
+                .HasIndex(t => t.CouponClaimId, "UX_PointTransactions_SpendClaim")
+                .IsUnique()
+                .HasFilter("\"CouponClaimId\" IS NOT NULL AND \"Type\" = 'spend'");
+            modelBuilder.Entity<User>()
+                .ToTable(table => table.HasCheckConstraint(
+                    "CK_Users_PointsBalance_NonNegative",
+                    "\"PointsBalance\" >= 0"));
+        }
+
         base.OnModelCreating(modelBuilder);
     }
+}
+
+/// <summary>
+/// Contexto do SQL Server (padrão). As migrations dele são as 4 históricas
+/// do projeto, em <c>Data/Migrations/SqlServer</c>, com os mesmos IDs de
+/// sempre — um banco que já as aplicou continua reconhecendo o histórico.
+/// </summary>
+public class SqlServerParkingDbContext(DbContextOptions<SqlServerParkingDbContext> options)
+    : ParkingDbContext(options)
+{
+    public override DatabaseProvider Provider => DatabaseProvider.SqlServer;
+}
+
+/// <summary>
+/// Contexto do PostgreSQL (variante gratuita Oracle Cloud Always Free).
+/// Migrations próprias em <c>Data/Migrations/Postgres</c>, geradas do mesmo
+/// modelo: uuid, boolean, numeric(10,2), time, timestamptz etc.
+/// </summary>
+public class PostgresParkingDbContext(DbContextOptions<PostgresParkingDbContext> options)
+    : ParkingDbContext(options)
+{
+    public override DatabaseProvider Provider => DatabaseProvider.Postgres;
 }

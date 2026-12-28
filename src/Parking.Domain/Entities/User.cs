@@ -1,6 +1,20 @@
 namespace Parking.Domain.Entities;
 
-/// <summary>Dono de estacionamento cadastrado na plataforma.</summary>
+/// <summary>
+/// Conta da Maré: a mesma conta serve para o visitante (favoritos, cupons
+/// e avaliações sincronizados) e para o dono de local (cadastro de
+/// estacionamento/quiosque/bar). Conta é opcional para usar a plataforma —
+/// buscar, favoritar no aparelho, pegar cupom e avaliar continuam sem
+/// login; quem cria conta ganha a sincronização entre aparelhos (ver
+/// UserFavorite e o UserId opcional de CouponClaim/Review).
+///
+/// Visitante não passa por aprovação nenhuma. Para cadastrar locais, a
+/// conta precisa do acesso de dono aprovado pela administração
+/// (<see cref="OwnerAccessStatus"/>): pede no cadastro
+/// (accountType "owner") ou depois, pela área da conta, informando o
+/// estabelecimento pretendido (campos OwnerRequest* abaixo — a última
+/// solicitação fica gravada na própria conta, sem tabela separada).
+/// </summary>
 public class User
 {
     private User() { } // EF Core
@@ -20,11 +34,198 @@ public class User
     public string PasswordHash { get; private set; } = string.Empty;
     public DateTime CreatedAt { get; private set; }
 
+    /// <summary>Bloqueada pela administração: não entra nem gerencia (token antigo é recusado).</summary>
+    public bool IsBlocked { get; private set; }
+
+    /// <summary>Quando foi bloqueada (UTC); null se nunca/ desbloqueada.</summary>
+    public DateTime? BlockedAtUtc { get; private set; }
+
+    public void Block(DateTime nowUtc)
+    {
+        IsBlocked = true;
+        BlockedAtUtc = DateTime.SpecifyKind(nowUtc, DateTimeKind.Utc);
+    }
+
+    public void Unblock()
+    {
+        IsBlocked = false;
+        BlockedAtUtc = null;
+    }
+
+    // ----- acesso de dono de estabelecimento -----
+
+    /// <summary>
+    /// Status do acesso de dono: none (visitante, nunca pediu), pending
+    /// (aguardando análise), approved (pode cadastrar locais) ou rejected
+    /// (recusado, pode reenviar). Ver <see cref="OwnerAccessStatus"/>.
+    /// </summary>
+    public OwnerAccessStatus OwnerAccessStatus { get; private set; } =
+        OwnerAccessStatus.None;
+
+    /// <summary>Nome do estabelecimento da última solicitação; null se nunca pediu.</summary>
+    public string? OwnerRequestEstablishmentName { get; private set; }
+
+    /// <summary>Tipo pretendido na última solicitação (parking/beachKiosk/bar).</summary>
+    public PlaceType? OwnerRequestPlaceType { get; private set; }
+
+    /// <summary>Cidade do estabelecimento da última solicitação.</summary>
+    public string? OwnerRequestCity { get; private set; }
+
+    /// <summary>Telefone de contato da última solicitação.</summary>
+    public string? OwnerRequestPhone { get; private set; }
+
+    /// <summary>Motivo da recusa da última solicitação; null se não foi recusada.</summary>
+    public string? OwnerRejectionReason { get; private set; }
+
+    /// <summary>Quando a última solicitação foi enviada (UTC); null se nunca pediu.</summary>
+    public DateTime? OwnerRequestedAtUtc { get; private set; }
+
+    /// <summary>Quando a administração decidiu a última solicitação (UTC).</summary>
+    public DateTime? OwnerReviewedAtUtc { get; private set; }
+
+    // ----- preferências da central de alertas -----
+    // Uma por categoria de aviso; todas nascem ligadas. Categoria
+    // desligada NÃO gera aviso novo (a geração confere antes de criar);
+    // avisos já gerados continuam na central até a retenção limpar.
+
+    /// <summary>Avisos de cupons (novo em local favorito, vencendo).</summary>
+    public bool NotifyCoupons { get; private set; } = true;
+
+    /// <summary>Avisos de movimento/vagas (local tranquilo, vaga livre).</summary>
+    public bool NotifyMovement { get; private set; } = true;
+
+    /// <summary>Avisos de decisões da administração (dono/local).</summary>
+    public bool NotifyDecisions { get; private set; } = true;
+
+    /// <summary>Avisos de evento novo na agenda de local favorito.</summary>
+    public bool NotifyEvents { get; private set; } = true;
+
+    /// <summary>Avisos de pontos de fidelidade ganhos (pointsEarned).</summary>
+    public bool NotifyPoints { get; private set; } = true;
+
+    /// <summary>
+    /// Avisos de reservas (pedido novo/cancelamento para o dono;
+    /// confirmação/recusa/cancelamento para o visitante).
+    /// </summary>
+    public bool NotifyReservations { get; private set; } = true;
+
+    public void SetNotificationPreferences(bool coupons, bool movement,
+        bool decisions, bool events, bool points, bool reservations)
+    {
+        NotifyCoupons = coupons;
+        NotifyMovement = movement;
+        NotifyDecisions = decisions;
+        NotifyEvents = events;
+        NotifyPoints = points;
+        NotifyReservations = reservations;
+    }
+
+    // ----- pontos de fidelidade -----
+
+    /// <summary>
+    /// Saldo de pontos de fidelidade, materializado na conta e sempre
+    /// igual à soma earn − spend do livro-razão (PointTransactions):
+    /// crédito e débito mexem aqui e lançam no livro na mesma transação,
+    /// com lock da linha do usuário (ver PointsService/CouponService) e
+    /// check constraint de não-negativo no banco. Nunca fica negativo.
+    /// </summary>
+    public int PointsBalance { get; private set; }
+
+    /// <summary>Credita pontos ganhos (cupom vinculado validado). Quem chama lança no livro.</summary>
+    public void CreditPoints(int points)
+    {
+        if (points <= 0)
+            throw new Exceptions.DomainException("Os pontos creditados devem ser positivos.");
+        PointsBalance += points;
+    }
+
+    /// <summary>
+    /// Debita o custo de uma recompensa. Saldo insuficiente é barrado
+    /// aqui também (rede de segurança); a mensagem amigável com os
+    /// números é montada pela Application antes, com o saldo travado.
+    /// </summary>
+    public void DebitPoints(int points)
+    {
+        if (points <= 0)
+            throw new Exceptions.DomainException("Os pontos debitados devem ser positivos.");
+        if (PointsBalance < points)
+            throw new Exceptions.DomainException("Saldo de pontos insuficiente.");
+        PointsBalance -= points;
+    }
+
+    /// <summary>
+    /// Envia (ou reenvia, depois de recusa) a solicitação de acesso de
+    /// dono: volta para pending, grava os dados do estabelecimento, limpa
+    /// o motivo da recusa anterior e atualiza o carimbo do pedido. Quem
+    /// pode pedir (none/rejected; pending/approved/admin não) é regra da
+    /// Application, que também valida tamanhos antes de chamar.
+    /// </summary>
+    public void RequestOwnerAccess(string establishmentName, PlaceType placeType,
+        string city, string phone, DateTime nowUtc)
+    {
+        if (string.IsNullOrWhiteSpace(establishmentName))
+            throw new Exceptions.DomainException(
+                "Informe o nome do estabelecimento.");
+        if (string.IsNullOrWhiteSpace(city))
+            throw new Exceptions.DomainException("Informe a cidade do estabelecimento.");
+        if (string.IsNullOrWhiteSpace(phone))
+            throw new Exceptions.DomainException("Informe um telefone de contato.");
+
+        OwnerAccessStatus = OwnerAccessStatus.Pending;
+        OwnerRequestEstablishmentName = establishmentName.Trim();
+        OwnerRequestPlaceType = placeType;
+        OwnerRequestCity = city.Trim();
+        OwnerRequestPhone = phone.Trim();
+        OwnerRejectionReason = null;
+        OwnerRequestedAtUtc = DateTime.SpecifyKind(nowUtc, DateTimeKind.Utc);
+        OwnerReviewedAtUtc = null;
+    }
+
+    /// <summary>Administração aprova o acesso de dono: pode cadastrar locais.</summary>
+    public void ApproveOwnerAccess(DateTime nowUtc)
+    {
+        OwnerAccessStatus = OwnerAccessStatus.Approved;
+        OwnerRejectionReason = null;
+        OwnerReviewedAtUtc = DateTime.SpecifyKind(nowUtc, DateTimeKind.Utc);
+    }
+
+    /// <summary>Administração recusa com motivo; a conta pode corrigir e reenviar.</summary>
+    public void RejectOwnerAccess(string reason, DateTime nowUtc)
+    {
+        if (string.IsNullOrWhiteSpace(reason))
+            throw new Exceptions.DomainException("Informe o motivo da recusa.");
+        OwnerAccessStatus = OwnerAccessStatus.Rejected;
+        OwnerRejectionReason = reason.Trim();
+        OwnerReviewedAtUtc = DateTime.SpecifyKind(nowUtc, DateTimeKind.Utc);
+    }
+
+    /// <summary>
+    /// Seed de demonstração: a conta demo nasce (e continua) aprovada como
+    /// dona, para os locais de exemplo poderem ser gerenciados. Idempotente
+    /// — rodar o seed de novo só garante o approved, sem duplicar nada.
+    /// </summary>
+    public void ApproveOwnerAccessAsDemoSeed()
+    {
+        if (OwnerAccessStatus == OwnerAccessStatus.Approved) return;
+        OwnerAccessStatus = OwnerAccessStatus.Approved;
+        OwnerRejectionReason = null;
+        OwnerReviewedAtUtc ??= DateTime.UtcNow;
+    }
+
     public ICollection<ParkingLot> ParkingLots { get; private set; } = new List<ParkingLot>();
     public ICollection<PasswordResetToken> PasswordResetTokens { get; private set; } =
         new List<PasswordResetToken>();
 
-    /// <summary>Troca o hash da senha (fluxo "esqueci minha senha").</summary>
+    /// <summary>Troca o nome de exibição (PATCH /me). E-mail não muda por aqui.</summary>
+    public void Rename(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            throw new Exceptions.DomainException("Nome é obrigatório.");
+
+        Name = name.Trim();
+    }
+
+    /// <summary>Troca o hash da senha (fluxo "esqueci minha senha" e PATCH /me/change-password).</summary>
     public void ChangePassword(string passwordHash)
     {
         if (string.IsNullOrWhiteSpace(passwordHash))

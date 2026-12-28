@@ -8,7 +8,13 @@ namespace Parking.Api.Controllers;
 [Route("auth")]
 public class AuthController(AuthService authService) : ControllerBase
 {
-    /// <summary>Cria a conta do dono e já retorna o token JWT.</summary>
+    /// <summary>
+    /// Cria a conta e já retorna o token JWT. accountType omitido ou
+    /// "visitor" = visitante (sem aprovação); "owner" exige ownerRequest
+    /// { establishmentName, placeType, city, phone } e nasce "pending",
+    /// aguardando a administração aprovar o acesso de dono (inválido é
+    /// 400 { error } e a conta não é criada).
+    /// </summary>
     [HttpPost("register")]
     [ProducesResponseType(typeof(AuthResponse), StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]

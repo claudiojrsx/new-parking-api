@@ -3,7 +3,7 @@ using Parking.Application.Interfaces;
 namespace Parking.Infrastructure.Storage;
 
 /// <summary>
-/// Foto de capa em disco local: wwwroot/uploads/parking-lots/{id}/{guid}.ext,
+/// Fotos da galeria em disco local: wwwroot/uploads/parking-lots/{id}/{guid}.ext,
 /// servida pelo UseStaticFiles da API. Em produção, migrar para storage de
 /// objetos (S3/Azure Blob) implementando a mesma interface.
 /// </summary>
