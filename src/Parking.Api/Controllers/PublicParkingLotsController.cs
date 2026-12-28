@@ -21,6 +21,7 @@ public class PublicParkingLotsController(
     MenuService menuService,
     CouponService couponService,
     PlaceEventService placeEventService,
+    PlaceWeatherService placeWeatherService,
     IMemoryCache cache) : ControllerBase
 {
     // Limite anti-abuso dos eventos: no máximo 300 eventos por minuto por
@@ -195,6 +196,26 @@ public class PublicParkingLotsController(
     public async Task<ActionResult<MenuResponse>> GetMenu(Guid id,
         CancellationToken cancellationToken = default) =>
         Ok(await menuService.GetPublicAsync(id, cancellationToken));
+
+    /// <summary>
+    /// Clima e condição do mar do quiosque de praia (sem login), da
+    /// Open-Meteo (Forecast + Marine, com cache de ~30 min por grade de
+    /// coordenadas — observedAtUtc é o instante da observação, em UTC).
+    /// Só quiosque ativo e aprovado: inexistente, pendente/recusado/
+    /// suspenso, estacionamento e bar são o mesmo 404 genérico, sem
+    /// vazar existência nem tipo. weather/marine pode vir null (fonte
+    /// fora do ar ou sem dado na coordenada) e campos individuais
+    /// também; as duas fontes sem dado = 503. A UI exibe a atribuição
+    /// "Dados: Open-Meteo" (CC BY 4.0). Ver seção "Clima e condição do
+    /// mar no quiosque" do README.
+    /// </summary>
+    [HttpGet("{id:guid}/weather")]
+    [ProducesResponseType(typeof(PublicWeatherResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
+    public async Task<ActionResult<PublicWeatherResponse>> GetWeather(Guid id,
+        CancellationToken cancellationToken = default) =>
+        Ok(await placeWeatherService.GetPublicAsync(id, cancellationToken));
 
     /// <summary>
     /// Cupons do local (sem login): campanhas ativas dentro da janela, com

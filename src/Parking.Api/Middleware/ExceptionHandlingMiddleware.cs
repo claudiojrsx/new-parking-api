@@ -22,6 +22,7 @@ public class ExceptionHandlingMiddleware(RequestDelegate next, ILogger<Exception
                 ConflictException => (HttpStatusCode.Conflict, exception.Message),
                 InvalidCredentialsException => (HttpStatusCode.Unauthorized, exception.Message),
                 ForbiddenException => (HttpStatusCode.Forbidden, exception.Message),
+                ServiceUnavailableException => (HttpStatusCode.ServiceUnavailable, exception.Message),
                 ValidationException => (HttpStatusCode.BadRequest, exception.Message),
                 // Ex.: upload acima do limite de tamanho do corpo da requisição.
                 BadHttpRequestException => (HttpStatusCode.BadRequest,

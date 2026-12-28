@@ -53,6 +53,7 @@ builder.Services.AddScoped<NotificationService>();
 builder.Services.AddScoped<PlaceEventService>();
 builder.Services.AddScoped<PointsService>();
 builder.Services.AddScoped<ReservationService>();
+builder.Services.AddScoped<PlaceWeatherService>();
 // Cache em memória só para o limite anti-abuso dos eventos públicos
 // (contagem por IP, sem gravar IP em banco nenhum).
 builder.Services.AddMemoryCache();
