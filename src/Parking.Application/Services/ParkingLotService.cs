@@ -372,9 +372,9 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
             }
             catch
             {
-                // Banco não gravou: não deixa arquivo órfão no disco.
+                // Banco não gravou: não deixa arquivo órfão no storage.
                 foreach (var url in savedUrls)
-                    photoStorage.Delete(url);
+                    await photoStorage.DeleteAsync(url, cancellationToken);
                 throw;
             }
         }
@@ -405,7 +405,7 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
         RenumberPhotos(parkingLot);
         parkingLot.SyncCoverFromGallery();
         await parkingLots.SaveChangesAsync(cancellationToken);
-        photoStorage.Delete(photo.Url);
+        await photoStorage.DeleteAsync(photo.Url, cancellationToken);
 
         return await OwnerResponseAsync(parkingLot, cancellationToken);
     }
@@ -479,12 +479,12 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
         }
         catch
         {
-            photoStorage.Delete(photoUrl);
+            await photoStorage.DeleteAsync(photoUrl, cancellationToken);
             throw;
         }
 
         if (!string.Equals(previousCoverUrl, photoUrl, StringComparison.Ordinal))
-            photoStorage.Delete(previousCoverUrl);
+            await photoStorage.DeleteAsync(previousCoverUrl, cancellationToken);
 
         return await OwnerResponseAsync(parkingLot, cancellationToken);
     }
@@ -512,7 +512,7 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
         RenumberPhotos(parkingLot);
         parkingLot.SyncCoverFromGallery();
         await parkingLots.SaveChangesAsync(cancellationToken);
-        photoStorage.Delete(cover.Url);
+        await photoStorage.DeleteAsync(cover.Url, cancellationToken);
 
         return await OwnerResponseAsync(parkingLot, cancellationToken);
     }

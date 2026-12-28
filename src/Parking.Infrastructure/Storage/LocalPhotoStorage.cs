@@ -3,9 +3,11 @@ using Parking.Application.Interfaces;
 namespace Parking.Infrastructure.Storage;
 
 /// <summary>
-/// Fotos da galeria em disco local: wwwroot/uploads/parking-lots/{id}/{guid}.ext,
-/// servida pelo UseStaticFiles da API. Em produção, migrar para storage de
-/// objetos (S3/Azure Blob) implementando a mesma interface.
+/// Fotos em disco local (Storage:Provider=Local, o padrão):
+/// wwwroot/uploads/parking-lots/{id}/{guid}.ext, servida pelo
+/// UseStaticFiles da API com URL relativa /uploads/... . A alternativa
+/// para hospedagem sem disco persistente é o S3PhotoStorage
+/// (Storage:Provider=S3, Cloudflare R2) — mesma interface, URL absoluta.
 /// </summary>
 public class LocalPhotoStorage(string uploadsRootPath) : IPhotoStorage
 {
@@ -28,25 +30,27 @@ public class LocalPhotoStorage(string uploadsRootPath) : IPhotoStorage
         return $"{PublicPrefix}/{parkingLotId:D}/{fileName}";
     }
 
-    public void Delete(string? publicPath)
+    public Task DeleteAsync(string? publicPath,
+        CancellationToken cancellationToken = default)
     {
         // Só apaga arquivo nosso: caminho relativo de upload, sem ".." nem
         // separadores escapando da pasta do estacionamento.
         if (string.IsNullOrWhiteSpace(publicPath)
             || !publicPath.StartsWith(PublicPrefix + "/", StringComparison.Ordinal))
-            return;
+            return Task.CompletedTask;
 
         var relative = publicPath[(PublicPrefix.Length + 1)..];
         var parts = relative.Split('/', StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length != 2 || !Guid.TryParse(parts[0], out var parkingLotId))
-            return;
+            return Task.CompletedTask;
 
         var fileName = Path.GetFileName(parts[1]);
         if (string.IsNullOrWhiteSpace(fileName))
-            return;
+            return Task.CompletedTask;
 
         var fullPath = Path.Combine(uploadsRootPath, parkingLotId.ToString("D"), fileName);
         if (File.Exists(fullPath))
             File.Delete(fullPath);
+        return Task.CompletedTask;
     }
 }

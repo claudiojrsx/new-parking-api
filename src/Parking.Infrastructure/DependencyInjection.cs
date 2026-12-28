@@ -78,8 +78,28 @@ public static class DependencyInjection
         services.AddScoped<IReservationRepository, ReservationRepository>();
         services.AddScoped<IPasswordHasher, BCryptPasswordHasher>();
         services.AddScoped<IJwtTokenService, JwtTokenService>();
-        // Foto de capa em disco local (wwwroot/uploads/parking-lots).
-        services.AddSingleton<IPhotoStorage>(_ => new LocalPhotoStorage(uploadsRootPath));
+
+        // Fotos (galeria + cardápio): Storage:Provider escolhe o destino.
+        // Local (padrão) = disco em wwwroot/uploads, URL /uploads/... —
+        // desenvolvimento e deploy com volume, comportamento de sempre.
+        // S3 = storage de objetos compatível com S3 (Cloudflare R2 no
+        // combo gratuito Render+Neon+R2, sem disco persistente), URL
+        // absoluta do bucket. Configuração inválida/incompleta falha
+        // aqui, na subida, nomeando a variável que falta.
+        var storageOptions = configuration.GetSection(StorageOptions.SectionName)
+            .Get<StorageOptions>() ?? new StorageOptions();
+        storageOptions.Validate();
+        services.AddSingleton(storageOptions);
+        if (storageOptions.IsS3)
+        {
+            services.AddSingleton<IPhotoStorage>(provider => new S3PhotoStorage(
+                storageOptions.S3,
+                provider.GetRequiredService<ILogger<S3PhotoStorage>>()));
+        }
+        else
+        {
+            services.AddSingleton<IPhotoStorage>(_ => new LocalPhotoStorage(uploadsRootPath));
+        }
 
         return services;
     }

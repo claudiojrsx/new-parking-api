@@ -801,22 +801,69 @@ curl -X DELETE "http://localhost:5096/parking-lots/<ID>/photos/<PHOTO_ID>" \
   fotos é tudo-ou-nada: valida todas antes de gravar qualquer arquivo.
   Passar do teto de 8 também é 400, dizendo quantas já existem. Só o dono
   mexe na galeria (outro dono: 404; foto de outro lote na ordem: 400).
-- Os arquivos ficam em `src/Parking.Api/wwwroot/uploads/parking-lots/<ID>/<guid>.jpg`
+- No storage **Local** (padrão), os arquivos ficam em
+  `src/Parking.Api/wwwroot/uploads/parking-lots/<ID>/<guid>.jpg`
   (pasta criada automaticamente, fora do Git e do zip) e são servidos pela
   própria API. As URLs salvas e retornadas são **caminhos relativos**
   `/uploads/parking-lots/<ID>/<guid>.jpg` — o front monta a URL absoluta a
-  partir da base da API. Remover apaga registro e arquivo e renumera a
-  ordem; apagar a capa faz a próxima assumir. Editar o local (PUT)
-  **não** mexe nas fotos.
+  partir da base da API. No storage **S3**, a foto vai para o bucket e a
+  URL já nasce absoluta (ver **Storage de fotos** abaixo). Remover apaga
+  registro e arquivo/objeto e renumera a ordem; apagar a capa faz a
+  próxima assumir. Editar o local (PUT) **não** mexe nas fotos.
 - **Compatibilidade**: quem já tinha foto de capa antes da galeria não
   perde nada — a migration `AddParkingLotPhotos` incorpora a capa atual
   como primeira foto (o arquivo não se move). Os endpoints antigos
   `POST`/`DELETE /parking-lots/{id}/photo` continuam funcionando como
   atalho da capa (trocar/remover só a primeira, mantendo o resto).
-- Em produção, o disco local não escala (e some em deploy): o caminho é trocar a
-  implementação de `IPhotoStorage` por storage de objetos (S3/Azure Blob), sem mudar
-  os endpoints nem o front. No pacote de deploy, as fotos ficam no volume
-  `uploads` (ver README do `parking-deploy`).
+- Em produção com volume (VPS/Oracle), as fotos ficam no volume `uploads`
+  do pacote de deploy. Em hospedagem sem disco persistente (Render free),
+  ligue o storage S3 — próxima seção.
+
+## Storage de fotos: Local ou S3 (Cloudflare R2)
+
+Onde as fotos (galeria do local **e** foto de item do cardápio, mesmo
+storage) são guardadas é configuração, seção `Storage`:
+
+| `Storage:Provider` | Onde fica | URL salva/retornada |
+|---|---|---|
+| `Local` (padrão) | Disco, `wwwroot/uploads/parking-lots/<ID>/<guid>.ext`, servida pela API | Relativa: `/uploads/parking-lots/<ID>/<guid>.ext` |
+| `S3` | Bucket compatível com S3 (Cloudflare R2 no combo gratuito; MinIO/AWS S3 também), chave `parking-lots/<ID>/<guid>.ext` | Absoluta: `{PublicBaseUrl}/parking-lots/<ID>/<guid>.ext` |
+
+Desenvolvimento e deploy com volume não mudam nada: sem configurar,
+é `Local`. Para o S3, as chaves (em produção, só variáveis de
+ambiente — nunca no Git):
+
+```bash
+Storage__Provider=S3
+Storage__S3__Bucket=mare-fotos
+Storage__S3__Endpoint=https://<account-id>.r2.cloudflarestorage.com
+Storage__S3__AccessKey=<access key do token R2>
+Storage__S3__SecretKey=<secret key do token R2>
+Storage__S3__PublicBaseUrl=https://pub-<id>.r2.dev   # ou domínio customizado, sem barra no fim
+Storage__S3__Region=auto                            # no R2 é sempre "auto" (padrão)
+```
+
+- **Validação na subida**: `Provider=S3` sem algum campo obrigatório
+  (ou provider/URL inválido) faz a API recusar a subida com mensagem
+  em português nomeando a variável que falta, sem vazar valor nenhum.
+  O `/health` mostra o modo em uso (`"storage":"Local"|"S3"`).
+- **Implementação**: assinatura AWS Signature V4 própria com
+  `HttpClient` (só PUT/DELETE path-style), sem pacote novo — o SDK da
+  AWS seria peso para duas operações. O objeto sobe com content-type
+  certo e `Cache-Control: public, max-age=31536000, immutable` (nome
+  GUID = conteúdo que nunca muda). Testado contra MinIO de verdade
+  (que confere a assinatura como o R2).
+- **Exclusão** é best-effort nos dois modos: remover foto/item/local/
+  conta apaga o objeto; URL que não é do modo atual (ex.: `/uploads/...`
+  antiga com o storage em S3) é ignorada e continua servida pela API
+  enquanto o arquivo existir. Foto antiga **não migra sozinha** para o
+  bucket — reenviar pelo painel ou copiar manualmente.
+- **Seed** continua só em Development; com `Provider=S3` ele funciona
+  igual e as fotos de exemplo sobem para o bucket configurado (o
+  comando avisa). Sem migration nova: storage é só configuração, a
+  coluna de URL já comporta a URL absoluta.
+- Passo a passo do combo gratuito (Render + Neon + R2 + Pages):
+  `parking-deploy/PUBLICAR-GRATIS.md`.
 
 ## Seed de locais de exemplo
 
@@ -1493,20 +1540,30 @@ dotnet ef database update --project src\Parking.Infrastructure --startup-project
   bares**, **Câmeras dos locais** e **Reserva de mesa e vaga**.
   Restam da lista de ideias: "Noite completa" e clima/condição do mar
   na página do quiosque.
-- Em produção, foto em storage de objetos (S3/Azure Blob) quando o volume
-  local não bastar; deploy com domínio/HTTPS já está no pacote
-  `parking-deploy` (ver abaixo).
+- Foto em storage de objetos já chegou (S3/R2, ver **Storage de
+  fotos**); deploy com domínio/HTTPS e o combo gratuito estão no
+  pacote `parking-deploy` (ver abaixo).
 
 ## Deploy em produção
 
 O pacote completo de deploy (Docker Compose com Caddy/HTTPS, front, backup
 e passo a passo) fica na pasta irmã **`parking-deploy`** — comece pelo
-`README.md` dela. Lá estão os dois caminhos: VPS paga com SQL Server
-(`docker-compose.yml`) e **gratuito na Oracle Cloud Always Free com
-PostgreSQL** (`docker-compose.oracle.yml`, capítulo próprio no README). Este backend já traz o `Dockerfile` de
-produção e os ajustes de ambiente (forwarded headers, CORS por variável,
-`/health`, migrations opt-in via `Database__ApplyMigrations=true` ou
-`--migrate`, Swagger só em Development). Em produção, configuração e
+`README.md` dela. Lá estão os caminhos: VPS paga com SQL Server
+(`docker-compose.yml`), **gratuito na Oracle Cloud Always Free com
+PostgreSQL** (`docker-compose.oracle.yml`, capítulo próprio no README) e o
+**combo gratuito Render + Neon + Cloudflare R2/Pages**
+(`parking-deploy/PUBLICAR-GRATIS.md` + `render.yaml`: API Docker no
+Render free, PostgreSQL no Neon, fotos no R2 via `Storage__Provider=S3`,
+front na Pages — com os limites honestos do gratuito, incluindo o sono
+da API e o SMTP de saída bloqueado no Render free, que deixa a
+recuperação de senha por e-mail para depois sem quebrar o resto).
+Este backend já traz o `Dockerfile` de
+produção e os ajustes de ambiente (forwarded headers, CORS por variável
+— `Cors__AllowedOrigins__0`, `__1`… ou lista separada por vírgula —,
+porta pela variável `PORT` quando o hospedeiro injeta, `/health` com
+provider do banco e do storage, migrations opt-in via
+`Database__ApplyMigrations=true` ou `--migrate`, Swagger só em
+Development). Em produção, configuração e
 segredos vêm **só de variáveis de ambiente**; o
 `appsettings.Development.json` nem entra na imagem (`.dockerignore`).
 

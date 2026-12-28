@@ -100,7 +100,8 @@ public class ParkingLotsController(ParkingLotService parkingLotService,
     /// um ou vários arquivos). Até 8 fotos por local, cada uma
     /// JPEG, PNG ou WebP de até 5 MB. A primeira da galeria é a capa
     /// (photoUrl sincronizado). Retorna o estacionamento atualizado, com
-    /// photos[] ordenadas e URLs relativas (/uploads/...) servidas pela API.
+    /// photos[] ordenadas; URL relativa /uploads/... no storage Local
+    /// ou absoluta do bucket no storage S3 (Storage:Provider).
     /// </summary>
     [HttpPost("{id:guid}/photos")]
     [Consumes("multipart/form-data")]

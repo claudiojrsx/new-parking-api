@@ -222,7 +222,7 @@ public class ParkingLot
         UpdatedAt = DateTime.UtcNow;
     }
 
-    /// <summary>Define a foto de capa (caminho relativo /uploads/... gerado pelo upload).</summary>
+    /// <summary>Define a foto de capa (URL pública gerada pelo upload).</summary>
     public void SetPhoto(string photoUrl)
     {
         PhotoUrl = photoUrl;

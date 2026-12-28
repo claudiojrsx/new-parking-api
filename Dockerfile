@@ -1,6 +1,9 @@
-# Parking API — imagem de produção (usada pelo pacote parking-deploy).
+# Parking API — imagem de produção (usada pelo pacote parking-deploy
+# e pelo Render no combo gratuito — ver parking-deploy/render.yaml).
 # Build a partir da raiz do backend:  docker build -t parking-api .
 # Em desenvolvimento nada muda: continua dotnet run no perfil http.
+# Porta: a imagem escuta na 8080 (compose), mas se a variável PORT
+# existir (Render injeta), o código escuta 0.0.0.0:$PORT por cima.
 
 FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
 WORKDIR /src

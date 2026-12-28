@@ -23,8 +23,9 @@ public record MenuCategoryResponse(
 /// Item do cardápio. <paramref name="Price"/> 0 significa "consultar"
 /// (preço variável, ex.: peixe do dia por peso) — mostrar "consultar"
 /// em vez de R$ 0,00. <paramref name="IsAvailable"/> false = esgotado
-/// (continua visível). <paramref name="PhotoUrl"/> é caminho relativo
-/// (/uploads/...), servido pela API; null = sem foto.
+/// (continua visível). <paramref name="PhotoUrl"/> é a URL pública da
+/// foto (relativa /uploads/... no Local, absoluta do bucket no S3);
+/// null = sem foto.
 /// </summary>
 public record MenuItemResponse(
     Guid Id,

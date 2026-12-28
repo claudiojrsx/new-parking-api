@@ -184,7 +184,7 @@ public class ParkingLotMenuController(MenuService menuService) : ControllerBase
     /// Envia ou substitui a foto do item (multipart/form-data, campo
     /// "file"): JPEG, PNG ou WebP de até 5 MB, mesma validação da
     /// galeria. Retorna o item atualizado, com photoUrl relativo
-    /// (/uploads/...) servido pela API.
+    /// (/uploads/... no Local, absoluta do bucket no S3).
     /// </summary>
     [HttpPost("items/{itemId:guid}/photo")]
     [Consumes("multipart/form-data")]

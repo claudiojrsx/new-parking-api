@@ -116,7 +116,7 @@ public class MenuService(IParkingLotRepository parkingLots, IMenuRepository menu
             (c, index) => c.SetSortOrder(index));
         await menus.SaveChangesAsync(cancellationToken);
         foreach (var url in photoUrls)
-            photoStorage.Delete(url);
+            await photoStorage.DeleteAsync(url, cancellationToken);
     }
 
     /// <summary>
@@ -226,7 +226,7 @@ public class MenuService(IParkingLotRepository parkingLots, IMenuRepository menu
         menus.RemoveItem(item);
         Renumber(OrderedItems(category), (i, index) => i.SetSortOrder(index));
         await menus.SaveChangesAsync(cancellationToken);
-        photoStorage.Delete(photoUrl);
+        await photoStorage.DeleteAsync(photoUrl, cancellationToken);
     }
 
     /// <summary>
@@ -311,13 +311,13 @@ public class MenuService(IParkingLotRepository parkingLots, IMenuRepository menu
         }
         catch
         {
-            // Banco não gravou: não deixa arquivo órfão no disco.
-            photoStorage.Delete(photoUrl);
+            // Banco não gravou: não deixa arquivo órfão no storage.
+            await photoStorage.DeleteAsync(photoUrl, cancellationToken);
             throw;
         }
 
         if (!string.Equals(previousPhotoUrl, photoUrl, StringComparison.Ordinal))
-            photoStorage.Delete(previousPhotoUrl);
+            await photoStorage.DeleteAsync(previousPhotoUrl, cancellationToken);
         return ToResponse(item);
     }
 
@@ -332,7 +332,7 @@ public class MenuService(IParkingLotRepository parkingLots, IMenuRepository menu
 
         item.ClearPhoto(NowUtc());
         await menus.SaveChangesAsync(cancellationToken);
-        photoStorage.Delete(photoUrl);
+        await photoStorage.DeleteAsync(photoUrl, cancellationToken);
         return ToResponse(item);
     }
 

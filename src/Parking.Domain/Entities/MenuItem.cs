@@ -15,8 +15,9 @@ namespace Parking.Domain.Entities;
 ///
 /// <see cref="Price"/> 0 significa "consultar" (preço variável, ex.:
 /// peixe do dia por peso) — o front mostra "consultar" em vez de
-/// R$ 0,00. <see cref="PhotoUrl"/> é o caminho público relativo do
-/// upload (/uploads/parking-lots/{id}/{guid}.ext), o mesmo storage da
+/// R$ 0,00. <see cref="PhotoUrl"/> é a URL pública do upload
+/// (/uploads/parking-lots/{id}/{guid}.ext no Local, absoluta do
+/// bucket no S3), o mesmo storage da
 /// galeria.
 /// </summary>
 public class MenuItem
@@ -53,7 +54,7 @@ public class MenuItem
     public bool IsFeatured { get; private set; }
     /// <summary>Posição dentro da categoria (0 = primeiro). Sem buracos.</summary>
     public int SortOrder { get; private set; }
-    /// <summary>Foto do item (/uploads/...); null = sem foto.</summary>
+    /// <summary>Foto do item (URL /uploads/... ou absoluta); null = sem foto.</summary>
     public string? PhotoUrl { get; private set; }
     public DateTime CreatedAtUtc { get; private set; }
     public DateTime UpdatedAtUtc { get; private set; }
@@ -129,7 +130,7 @@ public class MenuItem
         UpdatedAtUtc = DateTime.SpecifyKind(nowUtc, DateTimeKind.Utc);
     }
 
-    /// <summary>Define a foto do item (caminho relativo /uploads/... do upload).</summary>
+    /// <summary>Define a foto do item (URL pública gerada pelo upload).</summary>
     public void SetPhoto(string photoUrl, DateTime nowUtc)
     {
         if (string.IsNullOrWhiteSpace(photoUrl))

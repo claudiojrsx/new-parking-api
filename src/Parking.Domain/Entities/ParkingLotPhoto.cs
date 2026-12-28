@@ -9,7 +9,8 @@ namespace Parking.Domain.Entities;
 /// cards da busca e clientes antigos continuarem funcionando sem mudar.
 ///
 /// <see cref="Url"/> é o caminho público relativo do upload
-/// (/uploads/parking-lots/{id}/{guid}.ext), servido pela própria API.
+/// (/uploads/parking-lots/{id}/{guid}.ext no Local; absoluta do
+/// bucket, mesmo caminho de chave, no S3).
 /// </summary>
 public class ParkingLotPhoto
 {
@@ -26,7 +27,7 @@ public class ParkingLotPhoto
 
     public Guid Id { get; private set; }
     public Guid ParkingLotId { get; private set; }
-    /// <summary>Caminho público relativo da foto (/uploads/...).</summary>
+    /// <summary>URL pública da foto (relativa /uploads/... ou absoluta do bucket).</summary>
     public string Url { get; private set; } = string.Empty;
     /// <summary>Posição na galeria (0 = capa). Sem buracos: reordenar/excluir renumera.</summary>
     public int SortOrder { get; private set; }

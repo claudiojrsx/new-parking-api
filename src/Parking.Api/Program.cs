@@ -14,6 +14,7 @@ using Parking.Infrastructure;
 using Parking.Infrastructure.Data;
 using Parking.Infrastructure.Data.Seed;
 using Parking.Infrastructure.Security;
+using Parking.Infrastructure.Storage;
 
 // Seed de demonstração (--seed) e migrations (--migrate) são comandos
 // explícitos, nunca automáticos na subida normal. Os argumentos saem da
@@ -23,6 +24,20 @@ var seedRequested = args.Contains("--seed");
 var migrateRequested = args.Contains("--migrate");
 var builder = WebApplication.CreateBuilder(
     args.Where(a => a != "--seed" && a != "--migrate").ToArray());
+
+// Porta do hospedeiro (Render injeta PORT e espera a API escutando
+// nela): se PORT existir, escuta 0.0.0.0:$PORT, por cima do
+// ASPNETCORE_URLS da imagem Docker. Sem PORT, nada muda — perfil http
+// local continua na 5096 e o compose continua na 8080 da imagem.
+var portValue = Environment.GetEnvironmentVariable("PORT");
+if (!string.IsNullOrWhiteSpace(portValue))
+{
+    if (!int.TryParse(portValue.Trim(), out var port) || port is < 1 or > 65535)
+        throw new InvalidOperationException(
+            $"Variável de ambiente PORT inválida: \"{portValue}\". " +
+            "Esperado um número de porta (ex.: 10000 no Render).");
+    builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
+}
 
 // ----- Serviços da aplicação -----
 builder.Services.AddScoped<AuthService>();
@@ -43,8 +58,11 @@ builder.Services.AddScoped<ReservationService>();
 builder.Services.AddMemoryCache();
 // Relógio do "aberto agora" (o serviço converte para America/Sao_Paulo).
 builder.Services.AddSingleton(TimeProvider.System);
-// Fotos da galeria ficam em wwwroot/uploads/parking-lots e são servidas
-// como arquivo estático (photoUrl relativo /uploads/...).
+// Fotos: Storage:Provider=Local (padrão) grava em
+// wwwroot/uploads/parking-lots, servida como arquivo estático
+// (photoUrl relativo /uploads/...); =S3 grava no bucket (R2) com URL
+// absoluta. A pasta local é criada sempre: no modo S3 ela só serve
+// foto antiga /uploads/... que ainda exista no disco.
 var uploadsRootPath = Path.Combine(builder.Environment.ContentRootPath,
     "wwwroot", "uploads", "parking-lots");
 Directory.CreateDirectory(uploadsRootPath);
@@ -64,18 +82,31 @@ builder.Services.AddSignalR()
             JsonNamingPolicy.CamelCase);
 builder.Services.AddSingleton<IRealtimeNotifier, SignalRRealtimeNotifier>();
 
-// CORS: em produção o front é servido na mesma origem da API (reverse
-// proxy), então CORS nem entra no caminho. As origens são configuráveis
-// por ambiente (Cors__AllowedOrigins, separadas por vírgula) para o caso
-// de o front um dia ficar em outro domínio; o padrão é o Angular local.
-// AllowCredentials é exigência do SignalR quando o cliente manda
-// credenciais na negociação do hub (o nosso usa accessTokenFactory, sem
-// cookies — mas com credenciais liberadas a negociação cross-origin do
-// hub funciona nos dois modos). Seguro aqui porque as origens são uma
-// lista fechada (nunca "*"): só a origem do front recebe o
-// Access-Control-Allow-Credentials.
-var corsOrigins = (builder.Configuration["Cors:AllowedOrigins"] ?? "http://localhost:4200")
-    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+// CORS: no deploy com reverse proxy o front é servido na mesma origem
+// da API, então CORS nem entra no caminho. No combo gratuito o front
+// fica em outro domínio (Cloudflare Pages) e o CORS é quem libera a
+// conversa — inclusive a negociação do SignalR. As origens são
+// configuráveis por ambiente, em dois formatos equivalentes:
+// Cors__AllowedOrigins__0, __1... (lista, é o formato do render.yaml)
+// ou Cors__AllowedOrigins com origens separadas por vírgula (formato
+// antigo do compose). Se a lista existir, ela manda; o padrão é o
+// Angular local. AllowCredentials é exigência do SignalR quando o
+// cliente manda credenciais na negociação do hub (o nosso usa
+// accessTokenFactory, sem cookies — mas com credenciais liberadas a
+// negociação cross-origin do hub funciona nos dois modos). Seguro
+// aqui porque as origens são uma lista fechada (nunca "*"): só a
+// origem do front recebe o Access-Control-Allow-Credentials.
+var corsOriginList = builder.Configuration
+    .GetSection("Cors:AllowedOrigins").GetChildren()
+    .Select(child => child.Value)
+    .Where(value => !string.IsNullOrWhiteSpace(value))
+    .SelectMany(value => value!.Split(',',
+        StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+    .ToArray();
+var corsOrigins = corsOriginList.Length > 0
+    ? corsOriginList
+    : (builder.Configuration["Cors:AllowedOrigins"] ?? "http://localhost:4200")
+        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 builder.Services.AddCors(options => options.AddPolicy("AngularDev", policy => policy
     .WithOrigins(corsOrigins)
     .AllowAnyHeader()
@@ -188,6 +219,16 @@ if (seedRequested)
         Environment.ExitCode = 1;
         return;
     }
+
+    // Seed continua só em Development. Com Storage:Provider=S3 ele
+    // funciona igual — as fotos de exemplo sobem para o bucket
+    // configurado (útil para testar o R2/MinIO localmente); com Local,
+    // vão para wwwroot/uploads como sempre.
+    var seedStorage = app.Services.GetRequiredService<StorageOptions>();
+    if (seedStorage.IsS3)
+        Console.WriteLine(
+            "Storage S3 ativo: as fotos de exemplo do seed serão enviadas " +
+            $"para o bucket \"{seedStorage.S3.Bucket}\".");
 
     using var scope = app.Services.CreateScope();
     var seeder = scope.ServiceProvider.GetRequiredService<DemoDataSeeder>();
@@ -330,7 +371,7 @@ if (!app.Environment.IsDevelopment()
     app.UseHttpsRedirection();
 }
 
-app.UseStaticFiles(); // fotos de capa em /uploads/parking-lots/...
+app.UseStaticFiles(); // fotos locais/antigas em /uploads/parking-lots/... (no modo S3, foto nova vem do bucket)
 app.UseCors("AngularDev");
 app.UseAuthentication();
 // Conta bloqueada pela administração: token já emitido deixa de valer
@@ -361,23 +402,27 @@ app.UseAuthorization();
 
 app.MapGet("/", () => Results.Ok(new { name = "Maré API", status = "ok" }));
 
-// Saúde para o healthcheck do Docker/proxy: confirma que a API subiu E
-// que o banco configurado (SQL Server ou PostgreSQL) responde. Sem
-// autenticação e sem expor detalhe interno além do provider em uso.
-app.MapGet("/health", async (ParkingDbContext db, CancellationToken cancellationToken) =>
+// Saúde para o healthcheck do Docker/proxy/Render: confirma que a API
+// subiu E que o banco configurado (SQL Server ou PostgreSQL) responde.
+// Sem autenticação e sem expor detalhe interno além dos providers em
+// uso (banco e storage de fotos — ajuda a conferir o deploy gratuito:
+// provider Postgres + storage S3).
+app.MapGet("/health", async (ParkingDbContext db, StorageOptions storage,
+    CancellationToken cancellationToken) =>
 {
     var provider = db.Provider.ToString();
+    var storageProvider = storage.IsS3 ? "S3" : "Local";
     try
     {
         var canConnect = await db.Database.CanConnectAsync(cancellationToken);
         return canConnect
-            ? Results.Ok(new { status = "ok", database = "ok", provider })
-            : Results.Json(new { status = "degraded", database = "unreachable", provider },
+            ? Results.Ok(new { status = "ok", database = "ok", provider, storage = storageProvider })
+            : Results.Json(new { status = "degraded", database = "unreachable", provider, storage = storageProvider },
                 statusCode: StatusCodes.Status503ServiceUnavailable);
     }
     catch
     {
-        return Results.Json(new { status = "degraded", database = "unreachable", provider },
+        return Results.Json(new { status = "degraded", database = "unreachable", provider, storage = storageProvider },
             statusCode: StatusCodes.Status503ServiceUnavailable);
     }
 });

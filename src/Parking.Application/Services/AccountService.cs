@@ -193,9 +193,9 @@ public class AccountService(
         }, cancellationToken);
 
         // Arquivos só depois do commit: se a transação falhar, nada some
-        // do disco. Delete ignora caminho que não é upload nosso.
+        // do storage. DeleteAsync ignora URL que não é upload nosso.
         foreach (var photoUrl in photoUrls)
-            photoStorage.Delete(photoUrl);
+            await photoStorage.DeleteAsync(photoUrl, cancellationToken);
 
         return places.Count;
     }

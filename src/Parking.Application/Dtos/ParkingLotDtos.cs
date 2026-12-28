@@ -158,7 +158,8 @@ public record UpdateLiveStatusRequest(string? LiveStatus);
 /// <summary>Uma foto da galeria, na ordem de exibição (a primeira é a capa).</summary>
 public record ParkingLotPhotoResponse(
     Guid Id,
-    /// <summary>Caminho público relativo (/uploads/...), servido pela API.</summary>
+    /// <summary>URL pública da foto: relativa (/uploads/...) no storage
+    /// Local, absoluta do bucket no storage S3.</summary>
     string Url,
     int SortOrder);
 
