@@ -42,6 +42,7 @@ public abstract class ParkingDbContext(DbContextOptions options) : DbContext(opt
     public DbSet<PlaceEvent> PlaceEvents => Set<PlaceEvent>();
     public DbSet<PointTransaction> PointTransactions => Set<PointTransaction>();
     public DbSet<Reservation> Reservations => Set<Reservation>();
+    public DbSet<PushSubscription> PushSubscriptions => Set<PushSubscription>();
 
     /// <summary>Provider em uso, para logs (migrations, health).</summary>
     public abstract DatabaseProvider Provider { get; }

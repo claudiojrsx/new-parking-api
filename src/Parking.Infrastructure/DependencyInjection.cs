@@ -6,6 +6,7 @@ using Parking.Application.Interfaces;
 using Parking.Infrastructure.Data;
 using Parking.Infrastructure.Data.Seed;
 using Parking.Infrastructure.Email;
+using Parking.Infrastructure.Push;
 using Parking.Infrastructure.Repositories;
 using Parking.Infrastructure.Security;
 using Parking.Infrastructure.Storage;
@@ -77,6 +78,19 @@ public static class DependencyInjection
         services.AddScoped<IPlaceEventRepository, PlaceEventRepository>();
         services.AddScoped<IPointsRepository, PointsRepository>();
         services.AddScoped<IReservationRepository, ReservationRepository>();
+        services.AddScoped<IPushSubscriptionRepository, PushSubscriptionRepository>();
+
+        // Avisos push no celular (Web Push/VAPID): chaves só do ambiente
+        // (WebPush__PublicKey/PrivateKey/Subject). Sem nenhuma, push
+        // desligado gracioso; parcial/inválida recusa a subida nomeando
+        // a variável, sem vazar valor (ver WebPushOptions). O remetente
+        // é singleton (um HttpClient para o processo) e nunca lança:
+        // falha de push vira PushSendOutcome.Failed/Gone.
+        var webPushOptions = configuration.GetSection(WebPushOptions.SectionName)
+            .Get<WebPushOptions>() ?? new WebPushOptions();
+        webPushOptions.Validate();
+        services.AddSingleton(webPushOptions);
+        services.AddSingleton<IPushNotificationSender, WebPushNotificationSender>();
         services.AddScoped<IPasswordHasher, BCryptPasswordHasher>();
         services.AddScoped<IJwtTokenService, JwtTokenService>();
 

@@ -29,6 +29,7 @@ public class AccountService(
     ReviewService reviewService,
     PointsService pointsService,
     ReservationService reservationService,
+    IPushSubscriptionRepository pushSubscriptions,
     AdminOptions adminOptions,
     TimeProvider timeProvider)
 {
@@ -140,8 +141,8 @@ public class AccountService(
     /// uma regra só, sem duplicar. Apaga locais próprios com filhos
     /// (inclusive as reservas feitas neles por qualquer conta),
     /// desvincula cupons em locais de terceiros, anonimiza avaliações
-    /// em locais de terceiros, apaga favoritos/avisos/reservas da conta
-    /// em locais de terceiros (cascade), tokens
+    /// em locais de terceiros, apaga favoritos/avisos/reservas e
+    /// assinaturas push da conta (cascade), tokens
     /// de recuperação (cascade) e a conta, numa transação; arquivos de
     /// foto saem do disco depois do commit. Devolve quantos locais
     /// foram apagados (auditoria do admin).
@@ -327,8 +328,9 @@ public class AccountService(
     /// Exporta os dados da conta (GET /me/export): perfil, favoritos (id +
     /// nome do local), cupons vinculados, avaliações próprias, locais
     /// próprios (resumo), preferências de aviso, pontos de fidelidade
-    /// (saldo + histórico completo) e reservas da conta. Só da própria
-    /// conta. Registros
+    /// (saldo + histórico completo), reservas da conta e assinaturas de
+    /// avisos push (contagem + metadados, sem endpoint/chaves). Só da
+    /// própria conta. Registros
     /// anônimos só do aparelho não entram — sem vínculo, não dá para
     /// saber que são dela.
     /// </summary>
@@ -339,6 +341,8 @@ public class AccountService(
         var profile = await ToProfileAsync(user, cancellationToken);
         var favoriteRows = await favorites.ListByUserAsync(userId, cancellationToken);
         var places = await parkingLots.ListAllByOwnerAsync(userId, cancellationToken);
+        var pushRows = await pushSubscriptions.ListByUserAsync(
+            userId, cancellationToken);
 
         return new AccountExportResponse(
             NowUtc(),
@@ -356,7 +360,14 @@ public class AccountService(
             NotificationService.ToPreferences(user),
             await pointsService.ExportAsync(user, cancellationToken),
             (await reservationService.ListMineAsync(userId, cancellationToken))
-                .Items);
+                .Items,
+            new ExportPushSubscriptionsResponse(
+                pushRows.Count,
+                pushRows.Select(subscription =>
+                    new ExportPushSubscriptionResponse(
+                        subscription.UserAgent,
+                        AsUtc(subscription.CreatedAtUtc),
+                        AsUtc(subscription.LastUsedAtUtc))).ToList()));
     }
 
     // ----- internos -----

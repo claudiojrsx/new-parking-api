@@ -15,6 +15,11 @@
     <PackageReference Include="Microsoft.Extensions.Options" Version="8.0.2" />
     <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="8.0.0" />
     <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="7.5.1" />
+    <!-- Web Push/VAPID (avisos no celular): criptografia aes128gcm +
+         assinatura VAPID. Versão fixada compatível com .NET 8 e sem
+         conflito com a pilha atual (a WebPush 1.0.13 só faz o aesgcm
+         legado que a Apple recusa). Ver README, seção Avisos push. -->
+    <PackageReference Include="Lib.Net.Http.WebPush" Version="3.3.1" />
   </ItemGroup>
 
   <!-- Imagens abstratas de exemplo do seed (galeria dos lotes demo).

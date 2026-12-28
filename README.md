@@ -73,11 +73,17 @@ database/AddNotifications.sql # idem, migration da central de alertas
 database/PostgresAddNotifications.sql # idem, central de alertas no PostgreSQL
 database/AddPlaceEvents.sql   # idem, migration da agenda de eventos (+ NotifyEvents)
 database/PostgresAddPlaceEvents.sql # idem, agenda de eventos no PostgreSQL
+database/AddLoyaltyPoints.sql # idem, migration dos pontos de fidelidade
+database/PostgresAddLoyaltyPoints.sql # idem, pontos no PostgreSQL
+database/AddReservations.sql  # idem, migration das reservas de mesa/vaga
+database/PostgresAddReservations.sql # idem, reservas no PostgreSQL
+database/AddPushSubscriptions.sql # idem, migration dos avisos push no celular
+database/PostgresAddPushSubscriptions.sql # idem, avisos push no PostgreSQL
 src/
   Parking.Api/                # Controllers, Program.cs, Swagger, middleware de erros
   Parking.Application/        # DTOs, interfaces, services (AuthService, ParkingLotService)
-  Parking.Domain/             # Entidades e regras: User, UserFavorite, UserNotification, ParkingLot, PlaceType/LiveStatus, PriceTable, Availability, OpeningHour, Amenities, PasswordResetToken, ParkingLotEvent, Review, ParkingLotPhoto, MenuCategory, MenuItem, PlaceCamera, CouponCampaign, CouponClaim, PlaceEvent
-  Parking.Infrastructure/     # EF Core (DbContext, configurações, migrations), repositórios, BCrypt, JWT, e-mail SMTP
+  Parking.Domain/             # Entidades e regras: User, UserFavorite, UserNotification, ParkingLot, PlaceType/LiveStatus, PriceTable, Availability, OpeningHour, Amenities, PasswordResetToken, ParkingLotEvent, Review, ParkingLotPhoto, MenuCategory, MenuItem, PlaceCamera, CouponCampaign, CouponClaim, PlaceEvent, PointTransaction, Reservation, PushSubscription
+  Parking.Infrastructure/     # EF Core (DbContext, configurações, migrations), repositórios, BCrypt, JWT, e-mail SMTP, Web Push/VAPID
 ```
 
 Regras já aplicadas:
@@ -249,6 +255,9 @@ para cair no ponto correto do mapa. Para ver só um tipo:
 | POST | `/me/notifications/read-all` | Bearer | Marca todos como lidos; devolve `{ unreadCount: 0 }` |
 | GET | `/me/points` | Bearer | Pontos de fidelidade: `{ balance, transactions, rewards }` — seção **Pontos e fidelidade** |
 | GET/PUT | `/me/notification-preferences` | Bearer | Preferências por categoria `{ coupons, movement, decisions, events, points, reservations }` (PUT exige os três primeiros; `events`/`points`/`reservations` omitidos preservam) |
+| GET | `/me/push-subscriptions/config` | Bearer | Avisos push: `{ enabled, publicKey }` (sem VAPID no servidor: `enabled=false`, `publicKey=null`) — seção **Avisos push no celular** |
+| POST | `/me/push-subscriptions` | Bearer | Registra assinatura push do aparelho (`{ endpoint, keys: { p256dh, auth }, userAgent? }`, upsert por endpoint; de outra conta passa a ser desta) → 204 |
+| DELETE | `/me/push-subscriptions` | Bearer | Remove assinatura push (`{ endpoint }`), idempotente; alheia não remove nem vaza existência → 204 |
 | POST | `/public/parking-lots/{id}/reservations` | Bearer | Pede reserva de mesa/vaga (exige login; nasce `pending`) — seção **Reserva de mesa e vaga** |
 | GET | `/me/reservations` | Bearer | Reservas da conta (`{ items }`, próximas primeiro, depois histórico) |
 | POST | `/me/reservations/{id}/cancel` | Bearer | Visitante cancela a própria reserva antes do início (alheia = 404) |
@@ -1780,16 +1789,13 @@ sempre). Aplique como as outras:
 Com o app aberto, o aviso novo chega na hora pelo tempo real
 (`notificationCreated` no hub SignalR — seção **Tempo real (SignalR)**).
 
-**Web Push (depois, não implementado):** para o app fechado, quando
-entrar, ele é só mais um **canal de entrega** do mesmo aviso — a
-geração já centraliza conta/tipo/categoria/título/corpo/link no
-`NotificationService`.
-O desenho futuro: tabela de assinaturas push por conta/aparelho
-(endpoint + chaves do navegador), chaves **VAPID** no servidor
-(configuração/ambiente, nunca no código), envio logo após gravar o
-aviso respeitando a mesma preferência de categoria, e limpeza de
-assinatura quando o push responder 404/410. A central continua sendo
-a fonte da verdade (push perdido não perde o aviso).
+Com o app fechado, o mesmo aviso também vai para o celular de quem
+ativou os **avisos push** (Web Push/VAPID) — é só mais um canal de
+entrega do mesmo aviso, logo após gravar, respeitando a mesma
+preferência de categoria (categoria desligada não gera aviso, logo
+não gera push). A central continua sendo a fonte da verdade: push
+perdido não perde o aviso. Ver a seção **Avisos push no celular
+(Web Push/VAPID)**.
 
 ## Agenda de eventos e happy hour
 
@@ -2210,9 +2216,9 @@ está conectado **nesta** instância da API. Com uma instância só (o
 desenho atual de deploy) está tudo certo; se um dia a API rodar em
 várias instâncias atrás de balanceador, entra o backplane Redis
 (`AddStackExchangeRedis` no `AddSignalR`, com sticky sessions ou Redis
-compartilhado) — nenhum evento/payload muda, é só infraestrutura. Web
-Push (app fechado) continua sendo etapa futura, por cima da mesma
-central de avisos (ver seção **Alertas da Maré**).
+compartilhado) — nenhum evento/payload muda, é só infraestrutura. Para
+o app fechado, o canal é o Web Push, por cima da mesma central de
+avisos (ver seção **Avisos push no celular (Web Push/VAPID)**).
 
 **Como testar:** 1) suba a API (perfil http, porta 5096) e o front
 (4200) e entre com uma conta de visitante; 2) em outra janela/navegador,
@@ -2224,6 +2230,149 @@ nova como visitante → a fila do dono atualiza sozinha; 4) valide no
 balcão um cupom vinculado à conta do visitante → o saldo dela recebe
 `pointsChanged` com o saldo novo (+10) e o aviso de pontos; 5) saia da
 conta (ou use token inválido) → a conexão do hub é recusada.
+
+## Avisos push no celular (Web Push/VAPID)
+
+Aviso da central também no celular, **com o app fechado**: quem tem
+conta e ativa os avisos push no aparelho recebe o mesmo aviso da
+central (cupom, movimento/vagas, decisões, eventos, pontos, reservas)
+como notificação do sistema, via **Web Push** com chaves **VAPID**.
+É só mais um canal de entrega do mesmo aviso: a geração continua no
+`NotificationService`, a preferência por categoria continua mandando
+(categoria desligada não gera aviso, logo não gera push — a regra não
+é duplicada no envio) e a central continua sendo a fonte da verdade
+(push perdido não perde o aviso; o sino e o SignalR seguem como
+sempre).
+
+**Aplicando esta etapa:** há **migration nova nos dois providers** —
+`AddPushSubscriptions` (SQL Server `20261228185027`, PostgreSQL
+`20261228185040`), com scripts idempotentes
+`database/AddPushSubscriptions.sql` e
+`database/PostgresAddPushSubscriptions.sql`. Ela só cria a tabela
+`PushSubscriptions`, sem tocar em dado existente. Preserve seu
+`appsettings.Development.json` e `wwwroot/uploads` ao substituir a
+pasta, como sempre, e aplique com
+`dotnet ef database update --project src\Parking.Infrastructure --startup-project src\Parking.Api --context SqlServerParkingDbContext`
+(PostgreSQL/Neon: troque o contexto para `PostgresParkingDbContext`;
+no Render, o deploy com `Database__ApplyMigrations=true` aplica
+sozinho). Pacote novo: **Lib.Net.Http.WebPush 3.3.1** na
+Infrastructure (criptografia `aes128gcm`, a que Chrome, Firefox e
+Safari/Apple aceitam; a biblioteca clássica WebPush 1.0.13 só faz o
+`aesgcm` legado que a Apple recusa). O primeiro build depois de
+atualizar restaura ele do NuGet.
+
+**Configuração (só por ambiente, nenhuma chave no código/Git):**
+
+| Variável | O que é |
+|---|---|
+| `WebPush__PublicKey` | Chave pública VAPID (base64url, 87 caracteres). Vai para o front assinar. |
+| `WebPush__PrivateKey` | Chave privada VAPID (base64url, 43 caracteres). **Segredo**: só variável de ambiente — nunca no Git, no chat ou em arquivo versionado. |
+| `WebPush__Subject` | Contato do servidor para o push service: `mailto:voce@exemplo.com` ou a URL `https://` do site. |
+
+**Gerando o par VAPID (uma vez só, guarde como senha):**
+
+```bash
+npx web-push generate-vapid-keys
+```
+
+Ele imprime `Public Key:` e `Private Key:`. Cole cada uma na sua
+variável — **no Render**: serviço da API → **Environment** → adicione
+`WebPush__PublicKey`, `WebPush__PrivateKey` e `WebPush__Subject`
+(ex.: `mailto:seu-email@exemplo.com`) → salvar (o Render redeploya
+sozinho; confira no log a linha `Web Push ligado: ...`). Local, a
+mesma coisa na seção `WebPush` do seu `appsettings.Development.json`
+(fora do Git; o `appsettings.Development.example.json` traz os
+placeholders). Não gere um par novo a cada deploy: trocar o par
+invalida as assinaturas existentes (o navegador assinou com a chave
+pública antiga) e todo mundo precisaria reativar os avisos no
+aparelho.
+
+**Sem as variáveis, push desligado gracioso:** a API sobe normal, o
+log avisa uma vez (`Web Push desligado: ...`), o endpoint de
+configuração responde `enabled: false` e o front esconde a opção —
+nada quebra, os avisos seguem só na central/SignalR. É o estado de
+produção até as três variáveis serem criadas no Render.
+**Configuração pela metade ou inválida** (só algumas variáveis, chave
+fora do formato, par pública/privada que não casa, subject que não é
+`mailto:`/`https:`) faz a API **recusar a subida nomeando a variável**
+problemática, sem vazar valor nenhum — mesmo desenho de `Jwt` e
+`Storage`: erro de publicação aparece na hora, não vira "push não
+funciona" silencioso.
+
+**Endpoints** (Bearer, só da própria conta; sem token é 401):
+
+- `GET /me/push-subscriptions/config` → `{ enabled, publicKey }`:
+  `publicKey` é a chave pública VAPID em base64url para o
+  `applicationServerKey` do `pushManager.subscribe` do front; sem
+  VAPID no servidor, `{ enabled: false, publicKey: null }`.
+- `POST /me/push-subscriptions` com
+  `{ endpoint, keys: { p256dh, auth }, userAgent? }` → **204**.
+  Upsert por endpoint: registrar de novo atualiza chaves, user-agent
+  (resumido, teto de 256 caracteres) e último uso; endpoint que era
+  de **outra conta passa a ser da conta atual** (troca de conta no
+  mesmo aparelho não vaza aviso da conta anterior). Registrar com o
+  push desligado no servidor também é 204 — a assinatura fica guardada
+  e passa a valer quando as chaves forem configuradas. Teto de **20
+  aparelhos por conta**: acima dele, as assinaturas mais antigas (por
+  último uso) são apagadas no registro.
+- `DELETE /me/push-subscriptions` com `{ endpoint }` → **204**
+  idempotente: só remove se for da conta atual; de outra conta ou
+  inexistente também é 204, sem confirmar existência.
+
+Validação é **400 `{ error }` em português**: endpoint precisa ser URL
+`https` absoluta sem credencial embutida e sem host local/privado (o
+servidor faz POST nesse endereço ao enviar — endpoint interno seria
+SSRF), `p256dh` precisa ser o ponto P-256 do navegador (65 bytes
+base64url começando com `0x04`) e `auth` com tamanho sensato, tudo
+como o navegador entrega.
+
+**Envio:** logo depois que o aviso é gravado (mesmo ponto pós-commit
+do SignalR, em `NotificationService.SaveAndPushAsync`), o mesmo aviso
+vai para **todas as assinaturas da conta** dona dele, em paralelo
+(teto de 8 envios simultâneos, timeout de 5s por envio, sem seguir
+redirect e sem proxy do ambiente). Payload JSON criptografado ponta a
+ponta para o navegador (o push service não lê o conteúdo):
+
+```json
+{ "title": "...", "body": "...", "url": "/minhas-reservas",
+  "notificationId": "...", "category": "reservations",
+  "tag": "mare-<notificationId>" }
+```
+
+`title`/`body` são os do aviso da central, `url` é a rota interna do
+aviso (a `linkUrl` dele, ex.: `/local/{id}`, `/meus-cupons`) e `tag`
+é uma por aviso, para um aviso não substituir o outro no aparelho.
+TTL de 1 dia: aparelho desligado/sem rede por mais que isso não
+recebe aviso velho (ele já está na central). Falha de push **nunca**
+desfaz nem quebra a operação principal. Resposta **404/410** do push
+service (desinstalou, revogou a permissão, endpoint expirou) apaga a
+assinatura; qualquer outra falha mantém a assinatura e só loga
+status/contagem e o id da conta — nunca endpoint completo, chaves ou
+título/corpo.
+
+**Dados:** tabela `PushSubscriptions` (`Id`, `UserId` FK em cascata,
+`Endpoint` até 2048, `EndpointHash` SHA-256 único — o endpoint
+completo pode passar do teto de chave de índice do SQL Server, então
+busca/upsert é pelo hash —, `P256dh`, `Auth`, `UserAgent` opcional,
+`CreatedAtUtc`, `LastUsedAtUtc` atualizado no registro e a cada
+entrega). Excluir a conta (pela própria pessoa ou pela
+administração, mesmo núcleo) apaga as assinaturas em cascata. A
+exportação (`GET /me/export`) traz `pushSubscriptions` só com
+**contagem e metadados** (user-agent e datas, para reconhecer o
+aparelho): endpoint e chaves não vão no arquivo exportado.
+
+**Como testar:** 1) gere o par (`npx web-push generate-vapid-keys`) e
+configure as três variáveis (local no `appsettings.Development.json`
+ou no Render); suba a API e confira no log `Web Push ligado: ...`;
+2) no front, entre com uma conta, ative os avisos no aparelho e
+aceite a permissão do navegador; 3) feche o app e provoque um aviso
+(ex.: dono confirma uma reserva sua, ou a administração aprova uma
+solicitação) — a notificação chega no celular e tocar nela abre a
+rota do aviso; 4) desligue a categoria nas preferências e provoque
+outro aviso da mesma categoria: não chega push nem entra aviso na
+central; 5) remova as três variáveis e suba de novo: log
+`Web Push desligado: ...`, config `enabled: false` e o resto do
+sistema igual.
 
 ## Clima e condição do mar no quiosque
 

@@ -31,6 +31,7 @@ public class MeController(
     ReviewService reviewService,
     NotificationService notificationService,
     PointsService pointsService,
+    PushSubscriptionService pushSubscriptionService,
     IMemoryCache cache) : ControllerBase
 {
     private Guid UserId => Guid.Parse(User.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
@@ -383,4 +384,60 @@ public class MeController(
             CancellationToken cancellationToken) =>
         Ok(await notificationService.UpdatePreferencesAsync(
             UserId, request, cancellationToken));
+
+    // ----- avisos push no celular (Web Push/VAPID) -----
+
+    /// <summary>
+    /// Configuração push para o front assinar no navegador:
+    /// { enabled, publicKey }. Sem chaves VAPID no servidor,
+    /// enabled=false e publicKey=null (o front esconde a opção).
+    /// </summary>
+    [HttpGet("push-subscriptions/config")]
+    [ProducesResponseType(typeof(PushConfigResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<ActionResult<PushConfigResponse>> GetPushConfig(
+        CancellationToken cancellationToken) =>
+        Ok(await pushSubscriptionService.GetConfigAsync(UserId, cancellationToken));
+
+    /// <summary>
+    /// Registra a assinatura push do aparelho
+    /// ({ endpoint, keys: { p256dh, auth }, userAgent? }), upsert por
+    /// endpoint: já registrada atualiza; de outra conta, passa a ser
+    /// desta (troca de conta no mesmo aparelho). Inválida é 400.
+    /// </summary>
+    [HttpPost("push-subscriptions")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    public async Task<IActionResult> RegisterPushSubscription(
+        RegisterPushSubscriptionRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!TryConsumeBudget("me-push"))
+            return TooManyCalls();
+        await pushSubscriptionService.RegisterAsync(
+            UserId, request, cancellationToken);
+        return NoContent();
+    }
+
+    /// <summary>
+    /// Remove a assinatura push do aparelho ({ endpoint }), idempotente:
+    /// de outra conta/inexistente também é 204, sem vazar existência.
+    /// </summary>
+    [HttpDelete("push-subscriptions")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    public async Task<IActionResult> RemovePushSubscription(
+        RemovePushSubscriptionRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!TryConsumeBudget("me-push"))
+            return TooManyCalls();
+        await pushSubscriptionService.RemoveAsync(
+            UserId, request, cancellationToken);
+        return NoContent();
+    }
 }

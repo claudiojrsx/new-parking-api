@@ -46,19 +46,21 @@ namespace Parking.Application.Services;
 /// 6h. Retenção preguiçosa ao listar/contar: apaga lidos há mais de 90
 /// dias e mantém no máximo os 100 avisos mais recentes por conta.
 ///
-/// Tempo real (SignalR): todo aviso gravado aqui empurra um
-/// notificationCreated para a conta dona dele (payload mínimo +
-/// unreadCount já atualizado), sempre depois da gravação e sem nunca
-/// quebrar a operação principal — a emissão é centralizada em
-/// SaveAndPushAsync, por onde passam TODOS os caminhos de geração
-/// (inclusive o couponExpiring preguiçoso). Push (Web Push/VAPID) entra
-/// depois, por cima disto: seria só mais um canal de entrega do mesmo
-/// aviso (ver README, seções Alertas e Tempo real).
+/// Tempo real (SignalR) e avisos push no celular (Web Push/VAPID):
+/// todo aviso gravado aqui empurra um notificationCreated para a conta
+/// dona dele (payload mínimo + unreadCount já atualizado) e, se a conta
+/// tiver assinatura push e o servidor tiver chaves VAPID, o mesmo aviso
+/// vai para o celular dela com o app fechado — sempre depois da
+/// gravação e sem nunca quebrar a operação principal. A emissão é
+/// centralizada em SaveAndPushAsync, por onde passam TODOS os caminhos
+/// de geração (inclusive o couponExpiring preguiçoso); a preferência de
+/// categoria já barrou a geração, então nenhum canal reconfere.
 /// </summary>
 public class NotificationService(
     INotificationRepository notifications,
     IUserRepository users,
     IRealtimeNotifier realtime,
+    PushDeliveryService pushDelivery,
     TimeProvider timeProvider)
 {
     public const int DefaultTake = 50;
@@ -523,14 +525,16 @@ public class NotificationService(
         string.IsNullOrWhiteSpace(reason) ? string.Empty : $" Motivo: {reason.Trim()}";
 
     /// <summary>
-    /// Ponto único de gravação + tempo real de TODOS os avisos: grava a
+    /// Ponto único de gravação + entrega de TODOS os avisos: grava a
     /// leva e, só depois da gravação, empurra um notificationCreated
-    /// para cada conta dona de aviso novo, com o unreadCount já
-    /// contando a leva inteira. Se a gravação perder a corrida de
-    /// dedupe (TrySaveChanges false: outro fluxo gravou o mesmo aviso),
-    /// nada é empurrado daqui — quem gravou empurra o dele, e o badge
-    /// nunca conta aviso duplicado. Falha de push nunca volta para cá
-    /// (contrato do IRealtimeNotifier: best-effort, só log).
+    /// (SignalR) para cada conta dona de aviso novo, com o unreadCount
+    /// já contando a leva inteira, e entrega o mesmo aviso por Web
+    /// Push para as assinaturas push da conta (app fechado). Se a
+    /// gravação perder a corrida de dedupe (TrySaveChanges false: outro
+    /// fluxo gravou o mesmo aviso), nada é empurrado daqui — quem
+    /// gravou empurra o dele, e o badge nunca conta aviso duplicado.
+    /// Falha de entrega nunca volta para cá (contratos do
+    /// IRealtimeNotifier e do PushDeliveryService: best-effort, só log).
     /// </summary>
     private async Task SaveAndPushAsync(
         IReadOnlyList<UserNotification> created,
@@ -556,6 +560,9 @@ public class NotificationService(
                         notification.Title, unreadCount),
                     cancellationToken);
         }
+        // Mesmo aviso, canal do celular (Web Push): desligado sem
+        // VAPID e sem assinatura é no-op; 404/410 limpa a assinatura.
+        await pushDelivery.DeliverAsync(created, cancellationToken);
     }
 
     // ----- preguiçoso: cupom vencendo + retenção -----

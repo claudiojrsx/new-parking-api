@@ -156,10 +156,28 @@ public record ExportPlaceResponse(
     DateTime UpdatedAt);
 
 /// <summary>
+/// Uma assinatura de avisos push na exportação: só metadados para a
+/// pessoa reconhecer o aparelho (user-agent resumido e datas). Endpoint
+/// e chaves (p256dh/auth) NÃO vão na exportação: são credencial de
+/// entrega do canal push, sem utilidade fora dele e sensíveis demais
+/// para um arquivo que a pessoa baixa e guarda.
+/// </summary>
+public record ExportPushSubscriptionResponse(
+    string? UserAgent,
+    DateTime CreatedAtUtc,
+    DateTime LastUsedAtUtc);
+
+/// <summary>Assinaturas push da conta na exportação: contagem + metadados (sem endpoint/chaves).</summary>
+public record ExportPushSubscriptionsResponse(
+    int Count,
+    IReadOnlyList<ExportPushSubscriptionResponse> Items);
+
+/// <summary>
 /// Exportação dos dados da conta (GET /me/export): perfil, favoritos,
 /// cupons vinculados, avaliações próprias, locais próprios (resumo), as
 /// preferências da central de alertas, os pontos de fidelidade (saldo +
-/// histórico completo) e as reservas da conta — só da própria conta, num JSON só
+/// histórico completo), as reservas da conta e as assinaturas de avisos
+/// push (só contagem/metadados) — só da própria conta, num JSON só
 /// para baixar/guardar. Cupons e avaliações anônimos (só do aparelho,
 /// nunca vinculados) não entram: sem vínculo, o servidor não sabe que
 /// são da pessoa. Os avisos em si não entram (são recados gerados pelo
@@ -176,4 +194,6 @@ public record AccountExportResponse(
     NotificationPreferencesResponse? NotificationPreferences = null,
     PointsExportResponse? Points = null,
     /// <summary>Reservas da conta, no mesmo formato de /me/reservations.</summary>
-    IReadOnlyList<ReservationResponse>? Reservations = null);
+    IReadOnlyList<ReservationResponse>? Reservations = null,
+    /// <summary>Assinaturas push: contagem e metadados, sem endpoint/chaves.</summary>
+    ExportPushSubscriptionsResponse? PushSubscriptions = null);

@@ -50,6 +50,8 @@ builder.Services.AddScoped<CouponService>();
 builder.Services.AddScoped<AccountService>();
 builder.Services.AddScoped<AdminService>();
 builder.Services.AddScoped<NotificationService>();
+builder.Services.AddScoped<PushSubscriptionService>();
+builder.Services.AddScoped<PushDeliveryService>();
 builder.Services.AddScoped<PlaceEventService>();
 builder.Services.AddScoped<PointsService>();
 builder.Services.AddScoped<ReservationService>();
@@ -348,6 +350,27 @@ if (migrateRequested)
 if (builder.Configuration.GetValue("Database:ApplyMigrations", false))
 {
     await ApplyMigrationsAsync();
+}
+
+// Avisos push no celular: log único na subida dizendo se o Web Push
+// está ligado (chaves VAPID configuradas) ou desligado gracioso (sem
+// WebPush__PublicKey/PrivateKey/Subject a API sobe igual e o front
+// esconde a opção). Configuração parcial/inválida nem chega aqui:
+// WebPushOptions.Validate recusa a subida nomeando a variável.
+{
+    var pushSender = app.Services.GetRequiredService<IPushNotificationSender>();
+    var pushLogger = app.Services.GetRequiredService<ILoggerFactory>()
+        .CreateLogger("WebPush");
+    if (pushSender.IsEnabled)
+        pushLogger.LogInformation(
+            "Web Push ligado: avisos da central também vão para o celular " +
+            "das contas com assinatura push.");
+    else
+        pushLogger.LogInformation(
+            "Web Push desligado: WebPush__PublicKey, WebPush__PrivateKey e " +
+            "WebPush__Subject não configuradas. A API sobe normal e os " +
+            "avisos seguem só na central/SignalR (ver README, seção Avisos " +
+            "push no celular).");
 }
 
 app.UseForwardedHeaders();
