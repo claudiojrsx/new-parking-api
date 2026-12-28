@@ -1,0 +1,79 @@
+# Maré — Blueprint do Render (combo gratuito: Render + Neon + R2 + Pages)
+#
+# COMO USAR: copie este arquivo para a RAIZ do seu repositório no GitHub
+# (ao lado das pastas parking/, parking-frontend/ e parking-deploy/) e,
+# no Render, crie um Blueprint a partir do repositório. O passo a passo
+# completo está em parking-deploy/PUBLICAR-GRATIS.md.
+#
+# Os segredos NÃO ficam neste arquivo: variáveis com `sync: false` são
+# preenchidas por você no painel do Render na criação do Blueprint
+# (e nunca vão para o Git). Valores editados depois no painel (ex.:
+# Cors__AllowedOrigins__0 quando o front estiver na Pages) sobrevivem
+# a deploys normais; guarde uma cópia no gerenciador de senhas para o
+# caso de reaplicar o Blueprint do zero.
+services:
+  - type: web
+    name: mare-api
+    runtime: docker
+    plan: free
+    # Região mais perto do Brasil entre as do Render (Virginia, EUA).
+    region: virginia
+    branch: main
+    # A imagem é a do backend (parking/Dockerfile); o contexto é a
+    # pasta parking/, igual ao build local `docker build` de lá.
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    # O Render só considera o deploy saudável quando /health responde
+    # 200 (API no ar + banco respondendo). A API escuta na porta da
+    # variável PORT que o próprio Render injeta (o código respeita).
+    healthCheckPath: /health
+    envVars:
+      # --- fixas, iguais para todo mundo ---
+      - key: ASPNETCORE_ENVIRONMENT
+        value: Production
+      - key: Database__Provider
+        value: Postgres
+      # Migrations do Neon aplicadas na subida (opt-in explícito; a
+      # API tenta por ~1 min, o que cobre o Neon acordando).
+      - key: Database__ApplyMigrations
+        value: "true"
+      # Quem força HTTPS é a borda do Render; dentro do container é
+      # http. Ligado aqui, o redirect quebraria o healthcheck.
+      - key: HttpsRedirection__Enabled
+        value: "false"
+      # Fotos no Cloudflare R2 (o disco do Render free é efêmero).
+      - key: Storage__Provider
+        value: S3
+      - key: Storage__S3__Region
+        value: auto
+      # Chave JWT gerada pelo próprio Render (32+ caracteres): você
+      # não precisa inventar nem ver o valor.
+      - key: Jwt__Key
+        generateValue: true
+      # --- preenchidas por você no painel (sync: false) ---
+      # Connection string do Neon no formato Npgsql (NÃO é a URL
+      # postgresql:// que o Neon mostra — ver PUBLICAR-GRATIS.md).
+      - key: ConnectionStrings__DefaultConnection
+        sync: false
+      # Seu e-mail de login no site: é ele que vira administrador.
+      - key: Admin__Emails__0
+        sync: false
+      # URL pública do front na Cloudflare Pages (sem barra no fim).
+      # No primeiro deploy ainda não existe: preencha um placeholder
+      # (https://exemplo.pages.dev) e corrija depois do passo da Pages.
+      - key: Cors__AllowedOrigins__0
+        sync: false
+      - key: App__FrontendUrl
+        sync: false
+      # Cloudflare R2: bucket, endpoint da API S3, chaves do token e
+      # URL pública de leitura (r2.dev). Ver PUBLICAR-GRATIS.md.
+      - key: Storage__S3__Bucket
+        sync: false
+      - key: Storage__S3__Endpoint
+        sync: false
+      - key: Storage__S3__AccessKey
+        sync: false
+      - key: Storage__S3__SecretKey
+        sync: false
+      - key: Storage__S3__PublicBaseUrl
+        sync: false
