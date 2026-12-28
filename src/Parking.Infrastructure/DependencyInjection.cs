@@ -9,6 +9,7 @@ using Parking.Infrastructure.Email;
 using Parking.Infrastructure.Repositories;
 using Parking.Infrastructure.Security;
 using Parking.Infrastructure.Storage;
+using Parking.Infrastructure.Weather;
 
 namespace Parking.Infrastructure;
 
@@ -100,6 +101,25 @@ public static class DependencyInjection
         {
             services.AddSingleton<IPhotoStorage>(_ => new LocalPhotoStorage(uploadsRootPath));
         }
+
+        // Clima e condição do mar do quiosque (Open-Meteo Forecast +
+        // Marine, sem chave): HttpClient tipado com timeout curto e
+        // User-Agent identificando a Maré. As URLs base são
+        // configuráveis (Weather:ForecastBaseUrl/MarineBaseUrl) só para
+        // stub em teste/troca de fonte — o padrão é o público e nenhuma
+        // variável nova é obrigatória em produção. RemoveAllLoggers:
+        // o log padrão do IHttpClientFactory registraria a URL com as
+        // coordenadas da grade; o provider loga só fonte e erro.
+        var weatherOptions = configuration.GetSection(WeatherOptions.SectionName)
+            .Get<WeatherOptions>() ?? new WeatherOptions();
+        services.AddSingleton(weatherOptions);
+        services.AddHttpClient<IPlaceWeatherProvider, OpenMeteoWeatherProvider>(client =>
+            {
+                client.Timeout = TimeSpan.FromSeconds(5);
+                client.DefaultRequestHeaders.UserAgent.ParseAdd("Mare-API/1.0");
+                client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
+            })
+            .RemoveAllLoggers();
 
         return services;
     }

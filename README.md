@@ -221,6 +221,7 @@ para cair no ponto correto do mapa. Para ver só um tipo:
 | GET | `/public/parking-lots/{id}` | — | Detalhe público de um local ativo (qualquer tipo) |
 | GET | `/public/parking-lots/by-ids?ids=id1,id2` | — | Ativos de uma lista de ids (favoritos do aparelho; máx. 100, na ordem pedida) |
 | GET | `/public/parking-lots/{id}/menu` | — | Cardápio público do quiosque/bar (estacionamento/inativo/inexistente = 404) |
+| GET | `/public/parking-lots/{id}/weather` | — | Clima e condição do mar do quiosque (Open-Meteo, cache ~30 min; só quiosque ativo/aprovado, resto = 404; duas fontes fora = 503) — seção **Clima e condição do mar no quiosque** |
 | GET | `/public/parking-lots/{id}/events` | — | Agenda pública de eventos: ocorrências dos ativos em 14 dias (hoje até hoje+13, America/Sao_Paulo; a de ontem ainda rolando entra) — seção **Agenda de eventos e happy hour** |
 | GET | `/public/parking-lots/{id}/coupons` | — | Campanhas de cupom ativas na janela (esgotada marcada `exhausted`) — seção **Cupons** |
 | POST | `/public/parking-lots/{id}/coupons/{campaignId}/claim` | — ou Bearer (header `X-Device-Token`) | Pega um cupom (um por aparelho/campanha; logado, um por conta e vincula — seção **Conta do visitante**; recompensa com `pointsCost` exige login e saldo — seção **Pontos e fidelidade**) |
@@ -2221,3 +2222,73 @@ nova como visitante → a fila do dono atualiza sozinha; 4) valide no
 balcão um cupom vinculado à conta do visitante → o saldo dela recebe
 `pointsChanged` com o saldo novo (+10) e o aviso de pontos; 5) saia da
 conta (ou use token inválido) → a conexão do hub é recusada.
+
+## Clima e condição do mar no quiosque
+
+Condições atuais na página pública do quiosque de praia:
+**`GET /public/parking-lots/{id}/weather`**, sem login. **Sem
+migration**, sem mudança de modelo e sem configuração obrigatória
+nova — sobe junto com a API, nos dois providers. Preserve seu
+`appsettings.Development.json` e `wwwroot/uploads` ao substituir a
+pasta, como sempre. Único pacote novo: `Microsoft.Extensions.Http`
+(8.0.0, na Infrastructure — é o que viabiliza o `HttpClient` tipado
+via `IHttpClientFactory` fora do shared framework do ASP.NET Core);
+o primeiro build depois de atualizar restaura ele do NuGet.
+
+**Quem tem clima:** só quiosque **ativo e aprovado**. Inexistente,
+pendente/recusado/suspenso, desativado, estacionamento e bar
+respondem o mesmo `404 { "error": "Local não encontrado." }` do
+detalhe público — a rota não vaza existência nem tipo de local que
+não está no ar (ou que não é quiosque).
+
+**Resposta 200** (camelCase): `observedAtUtc` (instante da observação
+da fonte, em UTC — com o cache, pode estar até ~30 min atrás),
+`weather` (temperatura, sensação, umidade, `weatherCode` WMO,
+`isDay`, vento e rajada), `marine` (altura/período/direção da onda e
+temperatura da superfície do mar) e `source: "Open-Meteo"`. Campos
+individuais podem ser `null`. Se uma fonte falhar ou não trouxer
+dado, a seção dela vem `null` e a outra responde normalmente (200
+parcial); as duas sem dado = `503 { "error": "Clima e mar
+indisponíveis no momento." }`, para o front esconder o card sem
+tratar como erro do local.
+
+**Fonte:** [Open-Meteo](https://open-meteo.com) — Forecast
+(`api.open-meteo.com/v1/forecast`) + Marine
+(`marine-api.open-meteo.com/v1/marine`), variáveis `current`, sem
+chave. Os dados são **CC BY 4.0: a UI exibe a atribuição "Dados:
+Open-Meteo"** junto do card. Maré fica fora de propósito (a Marine só
+oferece `sea_level_height_msl` modelado, com precisão costeira
+limitada) e UV também (não é variável `current` confiável). A
+coordenada do quiosque pode cair em terra: a Marine usa a célula
+oceânica mais próxima; sem dado, `marine` vem `null`, sem erro.
+
+**Cache e limites:** as duas chamadas vão em paralelo com timeout de
+5 s cada e User-Agent `Mare-API/1.0`. A resposta fica em memória por
+**grade de coordenadas arredondadas a 2 casas decimais (~1,1 km) por
+30 min** — a fonte nunca recebe a coordenada exata do quiosque,
+quiosques vizinhos compartilham a resposta e o limite da fonte
+gratuita fica longe. Só sucesso (pelo menos uma seção com dado,
+inclusive parcial) é cacheado; falha total não é, então a próxima
+chamada tenta de novo. Pedidos simultâneos na mesma grade disparam
+uma única rodada de chamadas. O cache é por instância (memória do
+processo): reiniciar a API limpa, e várias instâncias teriam caches
+separados — sem problema para dado de 30 min. Log sem coordenada,
+sem URL e sem corpo de resposta (só a fonte que falhou e o tipo do
+erro). No deploy, a rota já cai no `/public/*` do Caddy (e no
+`Cache-Control: no-store` dele — o cache que vale é o do servidor);
+no Render não há variável nova para configurar.
+
+**Configuração opcional** (só para stub em teste ou troca de fonte;
+o padrão já é o público e valor vazio volta ao padrão):
+`Weather:ForecastBaseUrl` / `Weather:MarineBaseUrl` no appsettings
+ou `Weather__ForecastBaseUrl` / `Weather__MarineBaseUrl` no ambiente.
+URL inválida derruba só esta funcionalidade (503), nunca a API.
+
+**Como testar:** 1) suba a API (perfil http, porta 5096); 2) pegue o
+id de um quiosque aprovado na busca pública e chame
+`GET /public/parking-lots/{id}/weather` — 200 com `weather` e
+`marine` preenchidos (precisa de internet na máquina da API); 3)
+chame de novo em seguida: mesma resposta e mesmo `observedAtUtc`
+(cache); 4) o mesmo id de um estacionamento ou bar = 404; 5) sem
+internet na API, quiosque em grade ainda não cacheada = 503 com a
+mensagem acima.

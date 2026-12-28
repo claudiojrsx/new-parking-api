@@ -31,3 +31,8 @@ appsettings.Production.json
 ## Fotos enviadas pelos donos (runtime, nunca commitar)
 src/Parking.Api/wwwroot/uploads/**
 !src/Parking.Api/wwwroot/uploads/.gitkeep
+
+## Instaladores e binários grandes (nunca commitar)
+*.exe
+*.msi
+*.zip

@@ -26,3 +26,10 @@ public class DeleteAccountPlacesConflictException(string message, int placesCoun
 
 /// <summary>Autenticado, mas sem permissão (ex.: /admin-api sem ser admin). Vira HTTP 403.</summary>
 public class ForbiddenException(string message) : Exception(message);
+
+/// <summary>
+/// Dependência externa indisponível no momento (ex.: as duas fontes de
+/// clima/mar fora do ar). Vira HTTP 503 — não é erro do pedido nem do
+/// recurso, e tentar de novo mais tarde pode funcionar.
+/// </summary>
+public class ServiceUnavailableException(string message) : Exception(message);
