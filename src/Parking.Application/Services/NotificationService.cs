@@ -261,10 +261,15 @@ public class NotificationService(
                   $"vaga(s) para {FormatWhen(reservation.StartsAtUtc)} " +
                   $"({reservation.DurationMinutes} min) em {lot.Name}. " +
                   "Confirme ou recuse em Reservas."
-                : $"{visitorName} pediu uma mesa para {reservation.PartySize} " +
-                  $"pessoa(s) em {FormatWhen(reservation.StartsAtUtc)} " +
-                  $"({reservation.DurationMinutes} min) em {lot.Name}. " +
-                  "Confirme ou recuse em Reservas.",
+                : lot.Type == PlaceType.BeautyStudio
+                    ? $"{visitorName} pediu um horário para {reservation.PartySize} " +
+                      $"pessoa(s) em {FormatWhen(reservation.StartsAtUtc)} " +
+                      $"({reservation.DurationMinutes} min) em {lot.Name}. " +
+                      "Confirme ou recuse em Reservas."
+                    : $"{visitorName} pediu uma mesa para {reservation.PartySize} " +
+                      $"pessoa(s) em {FormatWhen(reservation.StartsAtUtc)} " +
+                      $"({reservation.DurationMinutes} min) em {lot.Name}. " +
+                      "Confirme ou recuse em Reservas.",
             $"/meus-locais/{lot.Id}/reservas", lot.Id, reservation.Id,
             cancellationToken);
 

@@ -8,8 +8,9 @@ namespace Parking.Api.Controllers;
 
 /// <summary>
 /// Busca pública de locais (sem login): estacionamentos, quiosques de
-/// praia e bares. Só ativos, sem dados do dono. A rota mantém o nome
-/// histórico /public/parking-lots para os três tipos.
+/// praia, bares, pizzarias, cafés e estúdios de beleza. Só ativos, sem
+/// dados do dono. A rota mantém o nome histórico /public/parking-lots
+/// para todos os tipos.
 /// </summary>
 [ApiController]
 [AllowAnonymous]
@@ -103,19 +104,22 @@ public class PublicParkingLotsController(
         new { error = "Muitas consultas de cupom. Aguarde um minuto e tente de novo." });
 
     /// <summary>
-    /// Lista locais ativos dos três tipos. Todos os parâmetros são
-    /// opcionais: type (parking, beachKiosk ou bar; omitido, vazio ou all
+    /// Lista locais ativos de todos os tipos. Todos os parâmetros são
+    /// opcionais: type (parking, beachKiosk, bar, pizzeria, cafe ou
+    /// beautyStudio; omitido, vazio ou all
     /// = todos; inválido é 400), search (nome/endereço/bairro/descrição/
     /// etiquetas, sem diferenciar acentos), neighborhood,
     /// latitude+longitude (juntas; ordena por distância e preenche
     /// distanceKm), radiusKm (exige coordenadas), onlyAvailable (só
-    /// estacionamento com vagas livres — quiosque/bar fica fora),
+    /// estacionamento com vagas livres — os demais tipos ficam fora),
     /// onlyOpenNow (só abertos agora pelo horário cadastrado, fuso
     /// America/Sao_Paulo; sem horário cadastrado fica fora), amenities
     /// (códigos separados por vírgula — covered, cameras, valet,
     /// motorcycles, evCharging, accessible, pix, creditCard, beachService,
     /// showers, wifi, liveMusic, outdoorArea, petFriendly, kidsArea,
-    /// tvSports — lógica E: precisa ter todas as pedidas), sort (distance,
+    /// tvSports, delivery, allYouCanEat, woodFiredOven, remoteWork,
+    /// onlineBooking, onSiteParking — lógica E: precisa ter todas as
+    /// pedidas), sort (distance,
     /// priceAsc, priceDesc, name ou rating = melhor avaliados, sem
     /// avaliação por último; onlyWithCoupon (só locais com cupom pegável
     /// agora — campanha ativa, na janela e não esgotada),
@@ -123,8 +127,9 @@ public class PublicParkingLotsController(
     /// America/Sao_Paulo — inclui o de ontem ainda rolando por virada de
     /// madrugada; combinável com os demais filtros); preço = primeira
     /// hora no estacionamento e
-    /// faixa priceLevel no quiosque/bar, sem faixa por último — na busca
-    /// de todos os tipos agrupa estacionamentos, quiosques e bares nessa
+    /// faixa priceLevel nos demais tipos, sem faixa por último — na busca
+    /// de todos os tipos agrupa estacionamentos, quiosques, bares,
+    /// pizzarias, cafés e estúdios de beleza nessa
     /// ordem e ordena pelo preço dentro do grupo; omitido mantém o
     /// padrão: distância com coordenadas, nome sem) e minRating (média
     /// mínima das avaliações visíveis, de 1 a 5; sem avaliação fica fora).
@@ -184,10 +189,11 @@ public class PublicParkingLotsController(
         Ok(await parkingLotService.GetPublicAsync(id, latitude, longitude, cancellationToken));
 
     /// <summary>
-    /// Cardápio público do quiosque/bar (sem login): categorias e itens
+    /// Cardápio público (sem login; no estúdio de beleza, a lista de
+    /// serviços): categorias e itens
     /// ordenados por sortOrder, price 0 = "consultar", isAvailable false
     /// = esgotado. Local inexistente, inativo ou estacionamento (não tem
-    /// cardápio): 404. Quiosque/bar sem cardápio montado devolve
+    /// cardápio): 404. Local sem cardápio montado devolve
     /// categories vazio. Os DTOs da busca/detalhe trazem hasMenu e
     /// menuItemCount para decidir se mostra o botão do cardápio.
     /// </summary>
@@ -203,7 +209,7 @@ public class PublicParkingLotsController(
     /// Open-Meteo (Forecast + Marine, com cache de ~30 min por grade de
     /// coordenadas — observedAtUtc é o instante da observação, em UTC).
     /// Só quiosque ativo e aprovado: inexistente, pendente/recusado/
-    /// suspenso, estacionamento e bar são o mesmo 404 genérico, sem
+    /// suspenso e qualquer outro tipo são o mesmo 404 genérico, sem
     /// vazar existência nem tipo. weather/marine pode vir null (fonte
     /// fora do ar ou sem dado na coordenada) e campos individuais
     /// também; as duas fontes sem dado = 503. A UI exibe a atribuição
@@ -219,7 +225,8 @@ public class PublicParkingLotsController(
         Ok(await placeWeatherService.GetPublicAsync(id, cancellationToken));
 
     /// <summary>
-    /// "Noite completa" do bar/quiosque (sem login): o destino e os
+    /// "Noite completa" do destino (bar, quiosque, pizzaria, café ou
+    /// estúdio de beleza; sem login): o destino e os
     /// estacionamentos ativos/aprovados perto dele, ranqueados para a
     /// noite (aberto agora conhecido e com vaga conhecida primeiro,
     /// distância pesando forte, cupom pegável/reserva como empurrão —
@@ -234,7 +241,7 @@ public class PublicParkingLotsController(
     /// (vaga conhecida livre), openNow, coupon, reservation. Destino
     /// inexistente, inativo ou não aprovado é o mesmo 404 genérico do
     /// detalhe público; destino estacionamento ativo/aprovado é 400
-    /// (a Noite completa parte de bar ou quiosque). Ver seção "Noite
+    /// (a Noite completa não parte de estacionamento). Ver seção "Noite
     /// completa" do README.
     /// </summary>
     [HttpGet("{id:guid}/night-plan")]

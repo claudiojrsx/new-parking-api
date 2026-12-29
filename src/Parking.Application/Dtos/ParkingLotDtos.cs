@@ -4,7 +4,7 @@ namespace Parking.Application.Dtos;
 
 /// <summary>
 /// Tabela de preços de um estacionamento. Sem anotações de faixa de
-/// propósito: quiosque/bar pode enviar a tabela e ela é ignorada, então a
+/// propósito: outro tipo pode enviar a tabela e ela é ignorada, então a
 /// validação (0 a 100000) é manual no serviço, só para estacionamento, no
 /// formato de erro da API (<c>{ "error": "..." }</c>).
 /// </summary>
@@ -39,15 +39,16 @@ public record OpeningHourResponse(
 
 /// <summary>
 /// Payload de criação e de edição (PUT) de um local — estacionamento,
-/// quiosque de praia ou bar (<paramref name="Type"/>). As rotas mantêm o
-/// nome histórico <c>/parking-lots</c> para os três tipos.
+/// quiosque de praia, bar, pizzaria, café ou estúdio de beleza
+/// (<paramref name="Type"/>). As rotas mantêm o
+/// nome histórico <c>/parking-lots</c> para todos os tipos.
 ///
 /// Regras por tipo:
 /// - <c>parking</c> (padrão): usa <paramref name="PriceTable"/> (obrigatória)
 ///   e vagas (<paramref name="TotalSpots"/>/<paramref name="AvailableSpots"/>);
 ///   <paramref name="PriceLevel"/> e <paramref name="LiveStatus"/> são
 ///   normalizados para null/"unknown".
-/// - <c>beachKiosk</c>/<c>bar</c>: usam <paramref name="PriceLevel"/> (1–4) e
+/// - demais tipos: usam <paramref name="PriceLevel"/> (1–4) e
 ///   <paramref name="LiveStatus"/>; tabela de preços e vagas podem vir
 ///   omitidas/null e, se vierem, são ignoradas.
 ///
@@ -97,26 +98,32 @@ public record UpsertParkingLotRequest(
     /// accessible, pix, creditCard; beachKiosk = beachService, showers,
     /// wifi, liveMusic, outdoorArea, petFriendly, kidsArea, accessible,
     /// pix, creditCard; bar = wifi, liveMusic, outdoorArea, petFriendly,
-    /// kidsArea, tvSports, accessible, pix, creditCard. Na criação,
+    /// kidsArea, tvSports, accessible, pix, creditCard; pizzeria =
+    /// delivery, allYouCanEat, woodFiredOven, wifi, outdoorArea,
+    /// petFriendly, kidsArea, accessible, pix, creditCard; cafe = wifi,
+    /// remoteWork, petFriendly, outdoorArea, kidsArea, accessible, pix,
+    /// creditCard; beautyStudio = onlineBooking, onSiteParking,
+    /// accessible, wifi, pix, creditCard. Na criação,
     /// null/vazio = nenhuma. Na edição, null = não mexe; lista vazia limpa;
     /// lista preenchida substitui o conjunto. Código desconhecido ou
     /// incompatível com o tipo é 400 nomeando o código.
     /// </summary>
     List<string>? Amenities,
     /// <summary>
-    /// Tabela de preços: obrigatória para estacionamento; para
-    /// quiosque/bar pode vir omitida/null e é ignorada se vier.
+    /// Tabela de preços: obrigatória para estacionamento; para os
+    /// demais tipos pode vir omitida/null e é ignorada se vier.
     /// </summary>
     PriceTableRequest? PriceTable,
     /// <summary>
     /// Total de vagas (estacionamento). Omitido/null na criação assume 0;
-    /// na edição preserva o total salvo. Ignorado para quiosque/bar.
+    /// na edição preserva o total salvo. Ignorado para os demais tipos.
     /// </summary>
     int? TotalSpots,
-    /// <summary>Se não informado na criação, assume o total de vagas. Ignorado para quiosque/bar.</summary>
+    /// <summary>Se não informado na criação, assume o total de vagas. Ignorado para os demais tipos.</summary>
     int? AvailableSpots,
     /// <summary>
-    /// Tipo do local: "parking", "beachKiosk" ou "bar". Omitido/null na
+    /// Tipo do local: "parking", "beachKiosk", "bar", "pizzeria",
+    /// "cafe" ou "beautyStudio". Omitido/null na
     /// criação assume "parking". Imutável: na edição, omitido ou igual ao
     /// salvo é ok; diferente retorna 400.
     /// </summary>
@@ -127,13 +134,13 @@ public record UpsertParkingLotRequest(
     /// </summary>
     string? Description = null,
     /// <summary>
-    /// Faixa de preço de quiosque/bar: 1 (mais barato) a 4 (mais caro).
+    /// Faixa de preço dos demais tipos: 1 (mais barato) a 4 (mais caro).
     /// Na edição, omitido/null preserva e 0 limpa. Estacionamento ignora
     /// (sempre null na resposta). Fora de 0–4 é 400.
     /// </summary>
     int? PriceLevel = null,
     /// <summary>
-    /// Movimento ao vivo de quiosque/bar: "unknown", "quiet", "moderate"
+    /// Movimento ao vivo dos demais tipos: "unknown", "quiet", "moderate"
     /// ou "busy". Na edição, omitido/null preserva; "unknown" limpa o
     /// movimento e o carimbo de horário. Estacionamento ignora (sempre
     /// "unknown"). Valor inválido é 400.
@@ -150,7 +157,7 @@ public record UpsertParkingLotRequest(
 public record UpdateAvailabilityRequest([Range(0, 100000)] int AvailableSpots);
 
 /// <summary>
-/// Movimento ao vivo de um quiosque/bar (PATCH /parking-lots/{id}/live-status):
+/// Movimento ao vivo de um local que não é estacionamento (PATCH /parking-lots/{id}/live-status):
 /// "quiet", "moderate", "busy" ou "unknown" (limpa o movimento e o carimbo).
 /// </summary>
 public record UpdateLiveStatusRequest(string? LiveStatus);
@@ -174,11 +181,11 @@ public record PriceTableResponse(decimal FirstHour, decimal AdditionalHour, deci
 
 public record AvailabilityResponse(int TotalSpots, int AvailableSpots, DateTime UpdatedAt);
 
-/// <summary>Local do dono (estacionamento, quiosque ou bar), como devolvido na área do dono.</summary>
+/// <summary>Local do dono (qualquer tipo), como devolvido na área do dono.</summary>
 public record ParkingLotResponse(
     Guid Id,
     Guid OwnerId,
-    /// <summary>Tipo do local: "parking", "beachKiosk" ou "bar".</summary>
+    /// <summary>Tipo do local: "parking", "beachKiosk", "bar", "pizzeria", "cafe" ou "beautyStudio".</summary>
     string Type,
     string Name,
     string Address,
@@ -200,7 +207,7 @@ public record ParkingLotResponse(
     IReadOnlyList<string> Amenities,
     /// <summary>Descrição livre do local; null = não informada.</summary>
     string? Description,
-    /// <summary>Faixa de preço 1–4 (quiosque/bar); null = não informada ou estacionamento.</summary>
+    /// <summary>Faixa de preço 1–4 (demais tipos); null = não informada ou estacionamento.</summary>
     int? PriceLevel,
     /// <summary>Movimento ao vivo: "unknown", "quiet", "moderate" ou "busy" (estacionamento: sempre "unknown").</summary>
     string LiveStatus,
@@ -209,9 +216,9 @@ public record ParkingLotResponse(
     /// <summary>Etiquetas livres do local; vazio = nenhuma.</summary>
     IReadOnlyList<string> Tags,
     bool IsActive,
-    /// <summary>Tabela de preços (estacionamento; quiosque/bar devolve zeros — ignore pelo tipo).</summary>
+    /// <summary>Tabela de preços (estacionamento; demais tipos devolvem zeros — ignore pelo tipo).</summary>
     PriceTableResponse PriceTable,
-    /// <summary>Vagas (estacionamento; quiosque/bar devolve zeros — ignore pelo tipo).</summary>
+    /// <summary>Vagas (estacionamento; demais tipos devolvem zeros — ignore pelo tipo).</summary>
     AvailabilityResponse Availability,
     /// <summary>Horário estruturado (segunda a domingo); vazio = não informado.</summary>
     IReadOnlyList<OpeningHourResponse> WeeklyHours,
@@ -226,7 +233,7 @@ public record ParkingLotResponse(
     /// <summary>Quantidade de avaliações visíveis.</summary>
     int ReviewCount,
     /// <summary>
-    /// Tem cardápio com itens (só quiosque/bar; estacionamento é sempre
+    /// Tem cardápio/serviços com itens (demais tipos; estacionamento é sempre
     /// false). Categoria vazia sem nenhum item não conta: hasMenu é
     /// menuItemCount &gt; 0.
     /// </summary>
@@ -276,7 +283,7 @@ public record ParkingLotResponse(
     bool ReservationsEnabled,
     /// <summary>
     /// Capacidade reservável por horário sobreposto (1–200): vagas no
-    /// estacionamento, mesas no quiosque/bar. Padrão 10.
+    /// estacionamento, mesas nos demais (horários no estúdio). Padrão 10.
     /// </summary>
     int ReservationCapacity,
     /// <summary>

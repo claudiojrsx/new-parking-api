@@ -65,7 +65,7 @@ public class User
     /// <summary>Nome do estabelecimento da última solicitação; null se nunca pediu.</summary>
     public string? OwnerRequestEstablishmentName { get; private set; }
 
-    /// <summary>Tipo pretendido na última solicitação (parking/beachKiosk/bar).</summary>
+    /// <summary>Tipo pretendido na última solicitação (código da API do tipo).</summary>
     public PlaceType? OwnerRequestPlaceType { get; private set; }
 
     /// <summary>Cidade do estabelecimento da última solicitação.</summary>

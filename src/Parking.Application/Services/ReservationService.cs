@@ -118,8 +118,11 @@ public class ReservationService(
                     ? "Horário lotado: as vagas reserváveis deste " +
                       "estacionamento já estão ocupadas nesse horário. " +
                       "Tente outro horário."
-                    : "Horário lotado: as mesas reserváveis já estão " +
-                      "ocupadas nesse horário. Tente outro horário.");
+                    : freshLot.Type == PlaceType.BeautyStudio
+                        ? "Horário lotado: os horários reserváveis já estão " +
+                          "ocupados nesse período. Tente outro horário."
+                        : "Horário lotado: as mesas reserváveis já estão " +
+                          "ocupadas nesse horário. Tente outro horário.");
 
             var created = Reservation.Create(placeId, userId,
                 fields.StartsAtUtc, fields.DurationMinutes, fields.PartySize,

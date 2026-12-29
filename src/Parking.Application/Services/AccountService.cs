@@ -395,6 +395,9 @@ public class AccountService(
     {
         PlaceType.BeachKiosk => "beachKiosk",
         PlaceType.Bar => "bar",
+        PlaceType.Pizzeria => "pizzeria",
+        PlaceType.Cafe => "cafe",
+        PlaceType.BeautyStudio => "beautyStudio",
         _ => "parking",
     };
 

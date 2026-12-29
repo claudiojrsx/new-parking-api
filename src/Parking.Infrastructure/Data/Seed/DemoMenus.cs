@@ -8,12 +8,12 @@ internal record DemoMenuItem(string Name, string? Description, decimal Price,
 internal record DemoMenuCategory(string Name, DemoMenuItem[] Items);
 
 /// <summary>
-/// Cardápios fictícios completos dos 6 quiosques e 6 bares de exemplo,
-/// combinando com o perfil de cada um (descrição, etiquetas e faixa de
-/// preço do <see cref="DemoDataSeeder"/>): quiosque barato de água de
-/// coco e milho, quiosque sofisticado de frutos do mar, bar raiz de
-/// cerveja de garrafa, bar de drinks autorais etc. Nomes, descrições e
-/// preços inventados em português; 12–17 itens por local, 2–3 destaques,
+/// Cardápios fictícios completos dos 6 quiosques, 6 bares, 2 pizzarias e
+/// 2 cafés de exemplo, mais as listas de serviços dos 2 estúdios de
+/// beleza (mesma estrutura de categorias/itens), combinando com o perfil
+/// de cada um (descrição, etiquetas e faixa de preço do
+/// <see cref="DemoDataSeeder"/>). Nomes, descrições e
+/// preços inventados em português; 9–17 itens por local, 2–3 destaques,
 /// um esgotado em alguns e um "consultar" (preço 0) onde faz sentido
 /// (peixe do dia, lagosta). A chave é o nome do local de exemplo — o
 /// seeder só gera onde ainda não houver cardápio nenhum, então rodar de
@@ -403,5 +403,176 @@ internal static class DemoMenus
                     new("Tiramisù clássico", "Café, mascarpone e cacau.", 30.00m),
                 ]),
             ],
+            // ----- Pizzarias -----
+
+            ["Pizzaria Forno Alto Exemplo"] =
+            [
+                new("Pizzas clássicas",
+                [
+                    new("Margherita", "Molho de tomate, muçarela de búfala e manjericão fresco.", 59.90m, Featured: true, Photo: true),
+                    new("Calabresa", "Calabresa fatiada, cebola roxa e orégano.", 64.90m, Photo: true),
+                    new("Portuguesa", "Presunto, ovo, cebola, ervilha e muçarela.", 69.90m),
+                    new("Quatro queijos", "Muçarela, gorgonzola, parmesão e catupiry.", 72.90m, Available: false),
+                ]),
+                new("Pizzas especiais",
+                [
+                    new("Burrata com presunto parma", "Burrata cremosa, parma e rúcula sobre a massa do forno a lenha.", 84.90m, Featured: true, Photo: true),
+                    new("Camarão com catupiry", "Camarões salteados e catupiry original.", 89.90m),
+                    new("Vegetariana da casa", "Abobrinha, berinjela, pimentão e cogumelos grelhados.", 66.90m),
+                ]),
+                new("Rodízio",
+                [
+                    new("Rodízio completo", "Pizzas salgadas e doces à vontade, de terça a quinta no salão.", 79.90m, Featured: true),
+                    new("Rodízio kids", "Para crianças de 5 a 10 anos, acompanhadas de um adulto no rodízio.", 39.90m),
+                ]),
+                new("Bebidas",
+                [
+                    new("Refrigerante 2 litros", "Para dividir na mesa ou no delivery.", 16.00m),
+                    new("Suco natural de laranja", "Jarra de 1 litro.", 24.00m),
+                    new("Cerveja long neck", "Gelada, servida com balde de gelo.", 13.00m),
+                ]),
+                new("Pizzas doces",
+                [
+                    new("Chocolate com morango", "Chocolate ao leite e morangos frescos.", 54.90m, Photo: true),
+                    new("Banana com canela", "Banana, açúcar e canela sobre muçarela.", 49.90m),
+                ]),
+            ],
+
+            ["Pizzaria Bairro & Massa Exemplo"] =
+            [
+                new("Pizzas",
+                [
+                    new("Muçarela", "Molho da casa e muçarela generosa na massa fina.", 44.90m, Photo: true),
+                    new("Calabresa acebolada", "A queridinha do delivery, com cebola dourada.", 49.90m, Featured: true, Photo: true),
+                    new("Frango com catupiry", "Frango desfiado temperado e catupiry.", 54.90m),
+                    new("Milho com bacon", "Milho verde, bacon crocante e muçarela.", 52.90m, Available: false),
+                    new("Baiana", "Calabresa, pimenta, ovo e cebola. Apimentada na medida.", 51.90m),
+                ]),
+                new("Combos delivery",
+                [
+                    new("Combo família", "Duas pizzas grandes + refrigerante 2 litros.", 99.90m, Featured: true),
+                    new("Combo casal", "Uma pizza grande + pizza doce pequena.", 79.90m),
+                ]),
+                new("Bebidas",
+                [
+                    new("Refrigerante lata", "350 ml, bem gelado.", 7.00m),
+                    new("Refrigerante 2 litros", "Para a família toda.", 15.00m),
+                    new("Suco de maracujá", "Garrafa de 1 litro.", 18.00m),
+                ]),
+                new("Sobremesas",
+                [
+                    new("Pizza doce de chocolate", "Pequena, para fechar a noite.", 34.90m),
+                    new("Brownie da casa", "Com calda de chocolate.", 14.00m),
+                ]),
+            ],
+
+            // ----- Cafés -----
+
+            ["Café Maré Serena Exemplo"] =
+            [
+                new("Cafés",
+                [
+                    new("Espresso", "Blend da casa, extração dupla.", 9.00m),
+                    new("Cappuccino", "Espresso, leite vaporizado e cacau.", 16.00m, Featured: true, Photo: true),
+                    new("Latte", "Espresso com bastante leite cremoso.", 15.00m),
+                    new("Coado V60", "Grão especial do mês, coado na hora.", 18.00m, Featured: true),
+                    new("Mocha", "Espresso, chocolate e leite vaporizado.", 18.00m, Available: false),
+                ]),
+                new("Brunch e lanches",
+                [
+                    new("Pão de queijo", "Assado na hora, porção com 4 unidades.", 14.00m, Photo: true),
+                    new("Toast de avocado com ovo", "Pão de fermentação natural, avocado e ovo pochê.", 28.00m, Featured: true, Photo: true),
+                    new("Croissant de presunto e queijo", "Massa folhada amanteigada.", 19.00m),
+                    new("Bolo de cenoura com chocolate", "Fatia generosa, receita da casa.", 15.00m),
+                ]),
+                new("Bebidas geladas",
+                [
+                    new("Iced latte", "Espresso, leite gelado e gelo.", 17.00m),
+                    new("Suco natural de laranja", "400 ml, feito na hora.", 14.00m),
+                    new("Chá gelado de hibisco", "Com limão e hortelã.", 12.00m),
+                ]),
+                new("Doces",
+                [
+                    new("Cheesecake de frutas vermelhas", "Com calda fresca da casa.", 22.00m),
+                    new("Cookie de chocolate", "Crocante por fora, macio por dentro.", 10.00m),
+                ]),
+            ],
+
+            ["Café Esquina do Centro Exemplo"] =
+            [
+                new("Cafés",
+                [
+                    new("Café coado", "Passado na hora, xícara de 200 ml.", 8.00m, Featured: true, Photo: true),
+                    new("Espresso", "Curto ou longo, como preferir.", 8.00m),
+                    new("Café com leite", "Metade café, metade leite vaporizado.", 11.00m),
+                    new("Cappuccino com canela", "Clássico da esquina, com espuma cremosa.", 14.00m, Featured: true),
+                ]),
+                new("Salgados",
+                [
+                    new("Pão de queijo", "Unidade grande, assado de hora em hora.", 7.00m, Photo: true),
+                    new("Misto quente", "Presunto e queijo no pão de forma tostado.", 15.00m),
+                    new("Coxinha de frango", "Massa macia e recheio cremoso.", 10.00m, Available: false),
+                    new("Empada de palmito", "Massa que derrete na boca.", 11.00m),
+                ]),
+                new("Doces",
+                [
+                    new("Bolo de fubá com goiabada", "Fatia do bolo do dia.", 12.00m),
+                    new("Pudim de leite", "Com calda de caramelo.", 13.00m),
+                ]),
+                new("Bebidas",
+                [
+                    new("Suco natural de laranja", "400 ml.", 12.00m),
+                    new("Vitamina de banana", "Leite, banana e aveia.", 14.00m),
+                    new("Água mineral", "500 ml, com ou sem gás.", 6.00m),
+                ]),
+            ],
+
+            // ----- Estúdios de beleza (lista de serviços) -----
+
+            ["Estúdio Beleza Serena Exemplo"] =
+            [
+                new("Cabelo",
+                [
+                    new("Corte feminino", "Consulta, lavagem, corte e finalização.", 90.00m, Featured: true, Photo: true),
+                    new("Escova modelada", "Lavagem e escova com acabamento de salão.", 70.00m),
+                    new("Coloração completa", "Preço conforme o comprimento e a técnica.", 0m, Featured: true),
+                    new("Hidratação profunda", "Reconstrução com máscara profissional.", 120.00m),
+                ]),
+                new("Unhas",
+                [
+                    new("Manicure", "Cutilagem, esmaltação e hidratação das mãos.", 45.00m, Photo: true),
+                    new("Pedicure", "Cuidado completo dos pés com esmaltação.", 50.00m),
+                    new("Manicure + pedicure", "Combo completo com desconto.", 85.00m, Featured: true),
+                ]),
+                new("Sobrancelhas e cílios",
+                [
+                    new("Design de sobrancelhas", "Mapeamento e modelagem com pinça e linha.", 55.00m),
+                    new("Design com henna", "Modelagem com preenchimento temporário.", 75.00m),
+                    new("Extensão de cílios", "Fio a fio, efeito natural.", 180.00m, Available: false),
+                ]),
+            ],
+
+            ["Estúdio Unha & Brilho Exemplo"] =
+            [
+                new("Unhas",
+                [
+                    new("Manicure", "Cutilagem e esmaltação com esmalte comum.", 35.00m, Featured: true, Photo: true),
+                    new("Pedicure", "Cuidado dos pés com esmaltação.", 40.00m),
+                    new("Manicure + pedicure", "Combo da semana com desconto.", 65.00m, Featured: true),
+                    new("Alongamento em gel", "Alongamento com esmaltação em gel inclusa.", 140.00m),
+                    new("Esmaltação em gel", "Durabilidade de até 3 semanas.", 70.00m, Available: false),
+                ]),
+                new("Sobrancelhas",
+                [
+                    new("Design de sobrancelhas", "Modelagem conforme o formato do rosto.", 45.00m, Photo: true),
+                    new("Design com henna", "Preenchimento temporário com henna natural.", 60.00m),
+                ]),
+                new("Cuidados",
+                [
+                    new("Spa dos pés", "Escalda-pés, esfoliação e hidratação profunda.", 60.00m),
+                    new("Hidratação das mãos", "Máscara nutritiva e massagem relaxante.", 40.00m),
+                ]),
+            ],
+
         };
 }

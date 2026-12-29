@@ -10,16 +10,23 @@ namespace Parking.Infrastructure.Data.Configurations;
 public class ParkingLotConfiguration : IEntityTypeConfiguration<ParkingLot>
 {
     // Tipo e movimento são gravados como texto com os mesmos códigos da
-    // API ("parking"/"beachKiosk"/"bar", "unknown"/"quiet"/...): o banco
+    // API ("parking"/"beachKiosk"/"bar"/"pizzeria"/"cafe"/"beautyStudio",
+    // "unknown"/"quiet"/...): o banco
     // fica legível numa consulta manual e o default da coluna já nasce no
     // formato certo para os registros antigos. Valor desconhecido no
     // banco (edição manual) cai no padrão em vez de quebrar a leitura.
     private static readonly ValueConverter<PlaceType, string> PlaceTypeConverter = new(
         type => type == PlaceType.BeachKiosk ? "beachKiosk"
             : type == PlaceType.Bar ? "bar"
+            : type == PlaceType.Pizzeria ? "pizzeria"
+            : type == PlaceType.Cafe ? "cafe"
+            : type == PlaceType.BeautyStudio ? "beautyStudio"
             : "parking",
         code => code == "beachKiosk" ? PlaceType.BeachKiosk
             : code == "bar" ? PlaceType.Bar
+            : code == "pizzeria" ? PlaceType.Pizzeria
+            : code == "cafe" ? PlaceType.Cafe
+            : code == "beautyStudio" ? PlaceType.BeautyStudio
             : PlaceType.Parking);
 
     private static readonly ValueConverter<PlaceApprovalStatus, string> ApprovalStatusConverter = new(
@@ -80,7 +87,7 @@ public class ParkingLotConfiguration : IEntityTypeConfiguration<ParkingLot>
         builder.Property(p => p.Amenities).HasConversion<int>()
             .HasDefaultValue(Amenities.None).IsRequired();
         builder.Property(p => p.Description).HasMaxLength(ParkingLot.MaxDescriptionLength);
-        // Faixa de preço 1–4 (quiosque/bar); null = não informada/estacionamento.
+        // Faixa de preço 1–4 (local que não é estacionamento); null = não informada/estacionamento.
         builder.Property(p => p.PriceLevel);
         builder.Property(p => p.LiveStatus).HasConversion(LiveStatusConverter)
             .HasMaxLength(20).HasDefaultValue(LiveStatus.Unknown).IsRequired();

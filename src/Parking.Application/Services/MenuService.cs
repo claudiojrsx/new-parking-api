@@ -6,7 +6,9 @@ using Parking.Domain.Entities;
 namespace Parking.Application.Services;
 
 /// <summary>
-/// Cardápio dos quiosques de praia e bares: categorias ordenadas com
+/// Cardápio dos locais que não são estacionamento (quiosque, bar,
+/// pizzaria e café; no estúdio de beleza é a lista de serviços, na mesma
+/// estrutura): categorias ordenadas com
 /// itens (nome, descrição, preço, disponibilidade, destaque e foto).
 /// Estacionamento não tem cardápio — na área do dono as rotas retornam
 /// 400 explicando; no público, 404 (como local inexistente/inativo).
@@ -45,7 +47,7 @@ public class MenuService(IParkingLotRepository parkingLots, IMenuRepository menu
 
     /// <summary>
     /// Cardápio público (sem login). Local inexistente, inativo ou
-    /// estacionamento (não tem cardápio): 404. Quiosque/bar sem cardápio
+    /// estacionamento (não tem cardápio): 404. Local sem cardápio
     /// montado devolve categories vazio.
     /// </summary>
     public async Task<MenuResponse> GetPublicAsync(Guid parkingLotId,
@@ -350,7 +352,8 @@ public class MenuService(IParkingLotRepository parkingLots, IMenuRepository menu
             throw new NotFoundException("Local não encontrado.");
         if (lot.Type == PlaceType.Parking)
             throw new ValidationException(
-                "Cardápio só se aplica a quiosques de praia e bares. " +
+                "Cardápio só se aplica a quiosques de praia, bares, pizzarias, " +
+                "cafés e estúdios de beleza (lista de serviços). " +
                 "Este local é um estacionamento: ele usa tabela de preços e vagas, " +
                 "sem cardápio.");
         return lot;

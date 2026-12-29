@@ -6,7 +6,8 @@ namespace Parking.Application.Dtos;
 /// pedido posterior do visitante/recusado (POST /me/owner-request).
 /// Validação no servidor (400 { error } em português): nome do
 /// estabelecimento de 2 a 120 caracteres, cidade de 2 a 80, telefone de 8
-/// a 20 caracteres e placeType "parking", "beachKiosk" ou "bar". Campos
+/// a 20 caracteres e placeType "parking", "beachKiosk", "bar",
+/// "pizzeria", "cafe" ou "beautyStudio". Campos
 /// anuláveis de propósito: quem valida e monta a mensagem é o serviço,
 /// não o model binding.
 /// </summary>
@@ -142,7 +143,7 @@ public record ExportFavoriteResponse(Guid ParkingLotId, string PlaceName, DateTi
 /// <summary>
 /// Local próprio na exportação (resumo): o cadastro completo continua na
 /// área do dono (GET /parking-lots); aqui vai o essencial para a pessoa
-/// levar os dados dela. <paramref name="Type"/> é parking, beachKiosk ou bar.
+/// levar os dados dela. <paramref name="Type"/> é o código do tipo do local.
 /// </summary>
 public record ExportPlaceResponse(
     Guid Id,

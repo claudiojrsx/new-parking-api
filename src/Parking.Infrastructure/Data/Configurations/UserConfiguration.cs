@@ -27,10 +27,16 @@ public class UserConfiguration : IEntityTypeConfiguration<User>
         OwnerRequestPlaceTypeConverter = new(
             type => type == PlaceType.BeachKiosk ? "beachKiosk"
                 : type == PlaceType.Bar ? "bar"
+                : type == PlaceType.Pizzeria ? "pizzeria"
+                : type == PlaceType.Cafe ? "cafe"
+                : type == PlaceType.BeautyStudio ? "beautyStudio"
                 : type == PlaceType.Parking ? "parking"
                 : null,
             code => code == "beachKiosk" ? PlaceType.BeachKiosk
                 : code == "bar" ? PlaceType.Bar
+                : code == "pizzeria" ? PlaceType.Pizzeria
+                : code == "cafe" ? PlaceType.Cafe
+                : code == "beautyStudio" ? PlaceType.BeautyStudio
                 : code == "parking" ? PlaceType.Parking
                 : null);
 

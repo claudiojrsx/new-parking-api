@@ -184,15 +184,16 @@ builder.Services.AddSwaggerGen(options =>
     {
         Title = "Maré API",
         Version = "v1",
-        Description = "Backend do Maré: busca pública de estacionamentos, quiosques de praia e bares " +
-                      "(sem login, /public/parking-lots — filtre por type=parking|beachKiosk|bar), área do dono " +
+        Description = "Backend do Maré: busca pública de estacionamentos, quiosques de praia, bares, " +
+                      "pizzarias, cafés e estúdios de beleza " +
+                      "(sem login, /public/parking-lots — filtre por type=parking|beachKiosk|bar|pizzeria|cafe|beautyStudio), área do dono " +
                       "com autenticação JWT e CRUD (/parking-lots) e conta opcional do visitante (/me: favoritos, " +
                       "cupons e avaliações sincronizados e central de alertas em /me/notifications; " +
-                      "pegar cupom e avaliar aceitam JWT opcional; reservar mesa/vaga exige login: " +
+                      "pegar cupom e avaliar aceitam JWT opcional; reservar mesa/vaga/horário exige login: " +
                       "POST /public/parking-lots/{id}/reservations e /me/reservations). " +
                       "Tempo real: hub SignalR /hubs/realtime (JWT via accessTokenFactory; eventos " +
                       "notificationCreated, reservationChanged e pointsChanged só para a própria conta). " +
-                      "As rotas mantêm o nome histórico para os três tipos."
+                      "As rotas mantêm o nome histórico para todos os tipos."
     });
 
     var securityScheme = new OpenApiSecurityScheme
@@ -250,6 +251,12 @@ if (seedRequested)
                       $"{result.BeachKiosksAlreadyExisted} já existiam.");
     Console.WriteLine($"  Bares: {result.BarsCreated} criados, " +
                       $"{result.BarsAlreadyExisted} já existiam.");
+    Console.WriteLine($"  Pizzarias: {result.PizzeriasCreated} criadas, " +
+                      $"{result.PizzeriasAlreadyExisted} já existiam.");
+    Console.WriteLine($"  Cafés: {result.CafesCreated} criados, " +
+                      $"{result.CafesAlreadyExisted} já existiam.");
+    Console.WriteLine($"  Estúdios de beleza: {result.BeautyStudiosCreated} criados, " +
+                      $"{result.BeautyStudiosAlreadyExisted} já existiam.");
     Console.WriteLine(result.ReviewsCreated > 0
         ? $"Avaliações de exemplo geradas: {result.ReviewsCreated} avaliações fictícias dos últimos 60 dias " +
           "(só nos locais que ainda não tinham nenhuma)."
@@ -260,9 +267,9 @@ if (seedRequested)
         : "Galeria de exemplo: os exemplos já tinham fotos, nada foi gerado de novo.");
     Console.WriteLine(result.MenusCreated > 0
         ? $"Cardápios de exemplo gerados: {result.MenusCreated} cardápios " +
-          $"({result.MenuItemsCreated} itens) nos quiosques/bares de exemplo " +
+          $"({result.MenuItemsCreated} itens) nos locais de exemplo com cardápio/serviços " +
           "(só onde ainda não havia cardápio)."
-        : "Cardápios de exemplo: os quiosques/bares de exemplo já tinham cardápio, nada foi gerado de novo.");
+        : "Cardápios de exemplo: os locais de exemplo já tinham cardápio/serviços, nada foi gerado de novo.");
     Console.WriteLine(result.CamerasCreated > 0
         ? $"Câmeras de demonstração criadas: {result.CamerasCreated} câmera(s) pública(s) " +
           "(stream HLS de teste da Mux) num estacionamento e num quiosque de exemplo " +
@@ -270,7 +277,7 @@ if (seedRequested)
         : "Câmeras de demonstração: os locais de exemplo já tinham câmera, nada foi gerado de novo.");
     Console.WriteLine(result.CouponsCreated > 0
         ? $"Cupons de exemplo criados: {result.CouponsCreated} campanha(s) ativa(s) " +
-          "(estacionamento, quiosque e bar de exemplo, válidas por 60 dias; " +
+          "(primeiro local de exemplo de cada tipo, válidas por 60 dias; " +
           "só onde ainda não havia campanha nenhuma)."
         : "Cupons de exemplo: os locais de exemplo já tinham campanha, nada foi gerado de novo.");
     Console.WriteLine(result.RewardsCreated > 0
@@ -279,12 +286,12 @@ if (seedRequested)
         : "Recompensa de fidelidade de exemplo: os locais de exemplo já tinham recompensa, nada foi criado de novo.");
     Console.WriteLine(result.ReservationsEnabledCount > 0
         ? $"Reservas de exemplo ligadas: {result.ReservationsEnabledCount} local(is) " +
-          "(2 estacionamentos, 2 quiosques e 2 bares de exemplo, capacidades 10/8/6; " +
+          "(2 primeiros de cada tipo de exemplo, capacidades 10/8/6/8/6/4; " +
           "só onde ainda estava desligado, sem reserva fictícia)."
         : "Reservas de exemplo: os locais de exemplo já estavam com reservas ligadas, nada foi alterado.");
     Console.WriteLine(result.PlaceEventsCreated > 0
         ? $"Agenda de eventos de exemplo criada: {result.PlaceEventsCreated} evento(s) " +
-          "(semanais + únicos com data do seed, nos quiosques/bares e num estacionamento; " +
+          "(semanais + únicos com data do seed, nos locais que não são estacionamento e num estacionamento; " +
           "só onde ainda não havia evento nenhum, sem gerar avisos)."
         : "Agenda de eventos de exemplo: os locais de exemplo já tinham eventos, nada foi gerado de novo.");
     Console.WriteLine(result.EventsCreated > 0

@@ -1,17 +1,17 @@
 namespace Parking.Application.Dtos;
 
 /// <summary>
-/// Visão pública de um local (busca sem login): estacionamento, quiosque
-/// de praia ou bar. Não expõe OwnerId nem dados internos: só o que ajuda a
+/// Visão pública de um local (busca sem login), de qualquer tipo. Não
+/// expõe OwnerId nem dados internos: só o que ajuda a
 /// decidir onde ir. Campos por tipo: estacionamento usa
 /// <see cref="PriceTable"/>/<see cref="Availability"/> (e devolve
-/// priceLevel null, liveStatus "unknown"); quiosque/bar usa
+/// priceLevel null, liveStatus "unknown"); os demais tipos usam
 /// <see cref="PriceLevel"/>/<see cref="LiveStatus"/> (e devolve tabela e
 /// vagas zeradas — o front decide o que mostrar pelo <see cref="Type"/>).
 /// </summary>
 public record PublicParkingLotResponse(
     Guid Id,
-    /// <summary>Tipo do local: "parking", "beachKiosk" ou "bar".</summary>
+    /// <summary>Tipo do local: "parking", "beachKiosk", "bar", "pizzeria", "cafe" ou "beautyStudio".</summary>
     string Type,
     string Name,
     string Address,
@@ -34,7 +34,7 @@ public record PublicParkingLotResponse(
     IReadOnlyList<string> Amenities,
     /// <summary>Descrição livre do local; null = não informada.</summary>
     string? Description,
-    /// <summary>Faixa de preço 1–4 (quiosque/bar); null = não informada ou estacionamento.</summary>
+    /// <summary>Faixa de preço 1–4 (demais tipos); null = não informada ou estacionamento.</summary>
     int? PriceLevel,
     /// <summary>Movimento ao vivo: "unknown", "quiet", "moderate" ou "busy" (estacionamento: sempre "unknown").</summary>
     string LiveStatus,
@@ -59,7 +59,7 @@ public record PublicParkingLotResponse(
     /// <summary>Quantidade de avaliações visíveis.</summary>
     int ReviewCount,
     /// <summary>
-    /// Tem cardápio com itens (só quiosque/bar; estacionamento é sempre
+    /// Tem cardápio/serviços com itens (demais tipos; estacionamento é sempre
     /// false). É o sinal para mostrar o botão "Ver cardápio":
     /// hasMenu = menuItemCount &gt; 0.
     /// </summary>
@@ -107,13 +107,13 @@ public record PublicParkingLotResponse(
     /// </summary>
     TodayEventResponse? TodayEvent,
     /// <summary>
-    /// O local aceita pedido de reserva (mesa no quiosque/bar, vaga no
+    /// O local aceita pedido de reserva (mesa/horário nos demais, vaga no
     /// estacionamento) — é o sinal para mostrar o botão "Reservar".
     /// Pedir exige login: POST /public/parking-lots/{id}/reservations.
     /// </summary>
     bool ReservationsEnabled,
     /// <summary>
     /// Capacidade reservável por horário sobreposto (1–200): vagas no
-    /// estacionamento, mesas no quiosque/bar.
+    /// estacionamento, mesas nos demais (horários no estúdio).
     /// </summary>
     int ReservationCapacity);

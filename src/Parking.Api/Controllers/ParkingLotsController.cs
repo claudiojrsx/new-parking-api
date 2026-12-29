@@ -10,8 +10,9 @@ namespace Parking.Api.Controllers;
 
 /// <summary>
 /// CRUD dos locais do dono autenticado: estacionamentos, quiosques de
-/// praia e bares. A rota mantém o nome histórico /parking-lots para os
-/// três tipos; quem distingue é o campo type do payload/resposta.
+/// praia, bares, pizzarias, cafés e estúdios de beleza. A rota mantém o
+/// nome histórico /parking-lots para todos os tipos; quem distingue é o
+/// campo type do payload/resposta.
 /// </summary>
 [ApiController]
 [Authorize]
@@ -24,9 +25,10 @@ public class ParkingLotsController(ParkingLotService parkingLotService,
 
     /// <summary>
     /// Cria um local. type: "parking" (padrão quando omitido),
-    /// "beachKiosk" ou "bar" — imutável depois. Estacionamento exige
+    /// "beachKiosk", "bar", "pizzeria", "cafe" ou "beautyStudio" —
+    /// imutável depois. Estacionamento exige
     /// priceTable e usa totalSpots/availableSpots (priceLevel/liveStatus
-    /// são normalizados para null/"unknown"); quiosque/bar usa priceLevel
+    /// são normalizados para null/"unknown"); os demais tipos usam priceLevel
     /// (1–4) e liveStatus ("unknown"/"quiet"/"moderate"/"busy") e dispensa
     /// tabela/vagas (omitidas ou enviadas, são ignoradas). description até
     /// 600 caracteres; tags até 8 (2–30 caracteres cada, sem duplicatas de
@@ -35,7 +37,12 @@ public class ParkingLotsController(ParkingLotService parkingLotService,
     /// creditCard; beachKiosk: beachService, showers, wifi, liveMusic,
     /// outdoorArea, petFriendly, kidsArea, accessible, pix, creditCard;
     /// bar: wifi, liveMusic, outdoorArea, petFriendly, kidsArea, tvSports,
-    /// accessible, pix, creditCard) — código incompatível é 400 nomeando.
+    /// accessible, pix, creditCard; pizzeria: delivery, allYouCanEat,
+    /// woodFiredOven, wifi, outdoorArea, petFriendly, kidsArea, accessible,
+    /// pix, creditCard; cafe: wifi, remoteWork, petFriendly, outdoorArea,
+    /// kidsArea, accessible, pix, creditCard; beautyStudio: onlineBooking,
+    /// onSiteParking, accessible, wifi, pix, creditCard) — código
+    /// incompatível é 400 nomeando.
     /// </summary>
     [HttpPost]
     [ProducesResponseType(typeof(ParkingLotResponse), StatusCodes.Status201Created)]
@@ -63,7 +70,7 @@ public class ParkingLotsController(ParkingLotService parkingLotService,
     /// limpa, priceLevel 0 limpa e liveStatus "unknown" limpa o movimento
     /// e o carimbo liveStatusUpdatedAt (mudar o movimento atualiza o
     /// carimbo). amenities omitido preserva, [] limpa, lista substitui
-    /// (validada contra o tipo). Quiosque/bar ignora priceTable/vagas.
+    /// (validada contra o tipo). Os demais tipos ignoram priceTable/vagas.
     /// </summary>
     [HttpPut("{id:guid}")]
     [ProducesResponseType(typeof(ParkingLotResponse), StatusCodes.Status200OK)]
@@ -253,7 +260,7 @@ public class ParkingLotsController(ParkingLotService parkingLotService,
 
     /// <summary>
     /// Atualiza as vagas livres (o botão +/- do admin). Só estacionamento:
-    /// quiosque/bar retorna 400 (ele informa o movimento ao vivo). Outro
+    /// outro tipo retorna 400 (ele informa o movimento ao vivo). Outro
     /// dono: 404.
     /// </summary>
     [HttpPatch("{id:guid}/availability")]
@@ -265,7 +272,7 @@ public class ParkingLotsController(ParkingLotService parkingLotService,
         Ok(await parkingLotService.UpdateAvailabilityAsync(OwnerId, id, request, cancellationToken));
 
     /// <summary>
-    /// Informa o movimento ao vivo de um quiosque/bar (botão rápido do
+    /// Informa o movimento ao vivo de um local que não é estacionamento (botão rápido do
     /// dono): { "liveStatus": "quiet" | "moderate" | "busy" | "unknown" }.
     /// Atualiza liveStatusUpdatedAt (UTC) quando o valor muda; "unknown"
     /// limpa movimento e carimbo. Estacionamento retorna 400; outro dono,

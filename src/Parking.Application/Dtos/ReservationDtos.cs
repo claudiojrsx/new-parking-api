@@ -14,7 +14,7 @@ namespace Parking.Application.Dtos;
 /// <paramref name="DurationMinutes"/> é 60, 120, 180 ou 240;
 /// <paramref name="PartySize"/> é o tamanho do grupo (1–20) — no
 /// estacionamento consome esse tanto de vagas da capacidade, no
-/// quiosque/bar consome 1 mesa; <paramref name="Phone"/> opcional
+/// os demais tipos consomem 1 mesa/horário; <paramref name="Phone"/> opcional
 /// (8–20 caracteres: dígitos, espaços e +()-);
 /// <paramref name="Note"/> opcional até 300 caracteres. Se o local tem
 /// horário de funcionamento cadastrado, o intervalo inteiro precisa
@@ -41,7 +41,7 @@ public record ReservationResponse(
     Guid Id,
     Guid PlaceId,
     string PlaceName,
-    /// <summary>Tipo do local: "parking", "beachKiosk" ou "bar".</summary>
+    /// <summary>Tipo do local: "parking", "beachKiosk", "bar", "pizzeria", "cafe" ou "beautyStudio".</summary>
     string PlaceType,
     DateTime StartsAtUtc,
     DateTime EndsAtUtc,
@@ -68,7 +68,7 @@ public record ReservationListResponse(
 /// Configuração de reservas do local do dono
 /// (PUT /parking-lots/{id}/reservations/settings): liga/desliga e a
 /// capacidade reservável por horário sobreposto (1–200; vagas no
-/// estacionamento, mesas no quiosque/bar). Os dois campos são
+/// estacionamento, mesas nos demais (horários no estúdio)). Os dois campos são
 /// obrigatórios — omitido/null é 400.
 /// </summary>
 public record UpdateReservationSettingsRequest(bool? Enabled, int? Capacity);

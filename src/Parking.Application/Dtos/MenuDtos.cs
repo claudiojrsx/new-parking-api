@@ -1,7 +1,7 @@
 namespace Parking.Application.Dtos;
 
 /// <summary>
-/// Cardápio completo de um quiosque de praia ou bar: categorias e itens
+/// Cardápio completo de um local (no estúdio, lista de serviços): categorias e itens
 /// sempre ordenados por sortOrder (0, 1, 2..., sem buracos). É a mesma
 /// forma na área do dono (GET /parking-lots/{id}/menu) e no público
 /// (GET /public/parking-lots/{id}/menu). Local sem cardápio devolve

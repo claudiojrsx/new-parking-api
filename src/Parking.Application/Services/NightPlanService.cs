@@ -6,7 +6,8 @@ namespace Parking.Application.Services;
 
 /// <summary>
 /// "Noite completa" (GET /public/parking-lots/{id}/night-plan, sem
-/// login): a partir de um bar ou quiosque de praia, sugere os
+/// login): a partir de um destino que não é estacionamento (bar,
+/// quiosque de praia, pizzaria, café ou estúdio de beleza), sugere os
 /// estacionamentos perto dele para a pessoa deixar o carro e ir a pé.
 ///
 /// Serviço fino, sem regra de negócio nova: compõe o que já existe —
@@ -22,7 +23,7 @@ namespace Parking.Application.Services;
 /// DTOs são os públicos de sempre.
 ///
 /// Destino estacionamento (ativo e aprovado) é 400, decisão de
-/// produto: a Noite completa parte de bar ou quiosque e sugere onde
+/// produto: a Noite completa parte de um destino e sugere onde
 /// estacionar; partir de um estacionamento não faz sentido no fluxo.
 /// Estacionamento inativo/pendente continua 404 genérico, como
 /// qualquer local fora do ar.
@@ -63,7 +64,7 @@ public class NightPlanService(ParkingLotService parkingLotService,
     public const int MaxLimit = 10;
 
     /// <summary>
-    /// Plano da noite do destino: bar/quiosque ativo e aprovado, ou
+    /// Plano da noite do destino: destino ativo e aprovado, ou
     /// 404 genérico (inexistente/inativo/não aprovado) / 400
     /// (estacionamento, radiusKm fora de 0.2–10 ou limit fora de
     /// 1–10). Os parâmetros chegam como texto e são convertidos aqui
@@ -99,9 +100,9 @@ public class NightPlanService(ParkingLotService parkingLotService,
             destinationId, latitude: null, longitude: null, cancellationToken);
         if (destination.Type == "parking")
             throw new ValidationException(
-                "A Noite completa parte de um bar ou quiosque de praia: " +
-                "escolha um bar ou quiosque como destino para ver os " +
-                "estacionamentos perto dele.");
+                "A Noite completa parte de um bar, quiosque de praia, " +
+                "pizzaria, café ou estúdio de beleza: escolha um deles " +
+                "como destino para ver os estacionamentos perto dele.");
 
         // Busca pública de sempre, recortada: só estacionamentos, a
         // partir das coordenadas do destino, dentro do raio. É ela quem
@@ -114,7 +115,7 @@ public class NightPlanService(ParkingLotService parkingLotService,
             type: "parking", cancellationToken: cancellationToken);
 
         var suggestions = candidates
-            // O destino é bar/quiosque e a busca é só de
+            // O destino não é estacionamento e a busca é só de
             // estacionamentos, então ele já não vem; a exclusão fica
             // explícita para a regra não depender disso.
             .Where(place => place.Id != destination.Id)

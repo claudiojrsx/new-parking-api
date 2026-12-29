@@ -27,7 +27,8 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
     /// antes de gravar: tipo/movimento/faixa/descrição/etiquetas e a
     /// compatibilidade das comodidades com o tipo retornam 400 em
     /// português. Estacionamento exige tabela de preços e usa vagas
-    /// (faixa/movimento são normalizados); quiosque/bar dispensa tabela e
+    /// (faixa/movimento são normalizados); os demais tipos (quiosque, bar,
+    /// pizzaria, café, estúdio de beleza) dispensam tabela e
     /// vagas — omitidas ou enviadas, os registros internos nascem zerados
     /// para as relações 1-para-1 continuarem íntegras.
     ///
@@ -198,7 +199,7 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
         parkingLot.Availability!.UpdateTotalSpots(totalSpots);
         // Vagas livres: para estacionamento, omitir preserva (o parse já
         // devolveu o total quando a edição não informou nada na criação;
-        // aqui só aplica se veio no payload). Para quiosque/bar o parse
+        // aqui só aplica se veio no payload). Para os demais tipos o parse
         // zerou total e livres — aplicar os dois normaliza o registro.
         if (parkingLot.Type != PlaceType.Parking || request.AvailableSpots is not null)
             parkingLot.Availability.UpdateAvailableSpots(availableSpots);
@@ -251,7 +252,7 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
     };
 
     /// <summary>
-    /// Atualiza as vagas livres (só estacionamento). Quiosque/bar não tem
+    /// Atualiza as vagas livres (só estacionamento). Os demais tipos não têm
     /// vagas: retorna 400 apontando o movimento ao vivo. Outro dono: 404.
     /// </summary>
     public async Task<AvailabilityResponse> UpdateAvailabilityAsync(Guid ownerId, Guid id,
@@ -276,7 +277,7 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
     }
 
     /// <summary>
-    /// Informa o movimento ao vivo de um quiosque/bar (o botão rápido do
+    /// Informa o movimento ao vivo de um local que não é estacionamento (o botão rápido do
     /// dono): carimba liveStatusUpdatedAt em UTC quando o valor muda;
     /// "unknown" limpa movimento e carimbo. Estacionamento retorna 400
     /// (ele usa vagas); outro dono, 404. Devolve o local atualizado no
@@ -288,7 +289,8 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
         var parkingLot = await GetOwnedOrThrowAsync(ownerId, id, cancellationToken);
         if (parkingLot.Type == PlaceType.Parking)
             throw new ValidationException(
-                "Movimento ao vivo (liveStatus) só se aplica a quiosques de praia e bares. " +
+                "Movimento ao vivo (liveStatus) só se aplica a quiosques de praia, bares, " +
+                "pizzarias, cafés e estúdios de beleza. " +
                 "Estacionamento informa as vagas livres em PATCH /parking-lots/{id}/availability.");
         var liveStatus = ParseLiveStatus(request.LiveStatus)
             ?? throw new ValidationException(
@@ -567,14 +569,15 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
     // ----- Busca pública (motorista, sem login) -----
 
     /// <summary>
-    /// Busca pública de locais ativos (estacionamentos, quiosques e bares).
+    /// Busca pública de locais ativos (todos os tipos).
     /// Texto e bairro casam sem diferenciar maiúsculas nem acentos; o texto
     /// casa nome, endereço, bairro, descrição e etiquetas. Com
     /// latitude+longitude, calcula a distância (haversine), ordena da menor
     /// para a maior e aplica o raio; sem coordenadas, ordena por nome e
     /// distanceKm vem null. <paramref name="type"/> filtra o tipo
-    /// ("parking"/"beachKiosk"/"bar"; omitido, vazio ou "all" = todos).
-    /// onlyAvailable só devolve estacionamento com vagas (quiosque/bar fica
+    /// ("parking"/"beachKiosk"/"bar"/"pizzeria"/"cafe"/"beautyStudio";
+    /// omitido, vazio ou "all" = todos).
+    /// onlyAvailable só devolve estacionamento com vagas (os demais ficam
     /// fora: não tem vagas).
     /// </summary>
     public async Task<IReadOnlyList<PublicParkingLotResponse>> SearchPublicAsync(
@@ -605,7 +608,7 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
             lots = lots.Where(lot => lot.Type == wantedType).ToList();
 
         if (onlyAvailable)
-            // Vaga é coisa de estacionamento: mesmo que um quiosque/bar
+            // Vaga é coisa de estacionamento: mesmo que outro tipo
             // tivesse registro de vagas diferente de zero, fica fora.
             lots = lots.Where(lot => lot.Type == PlaceType.Parking
                 && lot.Availability is { AvailableSpots: > 0 }).ToList();
@@ -683,11 +686,12 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
 
         // Sem sort: padrão de sempre (distância com coordenadas, nome sem).
         // Com sort de preço: estacionamento ordena pela primeira hora e
-        // quiosque/bar pela faixa (priceLevel, sem faixa por último nos
-        // dois sentidos). Preço de estacionamento (R$/hora) e faixa de
-        // quiosque/bar ($–$$$$) não são comparáveis entre si, então na
+        // os demais tipos pela faixa (priceLevel, sem faixa por último nos
+        // dois sentidos). Preço de estacionamento (R$/hora) e faixa dos
+        // demais ($–$$$$) não são comparáveis entre si, então na
         // busca "todos" a ordenação agrupa por tipo — estacionamentos,
-        // depois quiosques, depois bares — e ordena pelo preço dentro de
+        // quiosques, bares, pizzarias, cafés e estúdios de beleza — e
+        // ordena pelo preço dentro de
         // cada grupo; empates caem para distância/nome. Busca só de
         // estacionamentos (type=parking ou só eles no resultado) fica
         // exatamente como antes desta etapa.
@@ -1094,11 +1098,14 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
 
     // ----- Tipo, faixa, movimento, descrição e etiquetas -----
 
-    /// <summary>Código da API do tipo do local ("parking"/"beachKiosk"/"bar").</summary>
+    /// <summary>Código da API do tipo do local ("parking", "beachKiosk", "bar", "pizzeria", "cafe", "beautyStudio").</summary>
     private static string PlaceTypeCode(PlaceType type) => type switch
     {
         PlaceType.BeachKiosk => "beachKiosk",
         PlaceType.Bar => "bar",
+        PlaceType.Pizzeria => "pizzeria",
+        PlaceType.Cafe => "cafe",
+        PlaceType.BeautyStudio => "beautyStudio",
         _ => "parking",
     };
 
@@ -1107,6 +1114,9 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
     {
         PlaceType.BeachKiosk => "um quiosque de praia",
         PlaceType.Bar => "um bar",
+        PlaceType.Pizzeria => "uma pizzaria",
+        PlaceType.Cafe => "um café",
+        PlaceType.BeautyStudio => "um estúdio de beleza",
         _ => "um estacionamento",
     };
 
@@ -1124,10 +1134,14 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
             "parking" => PlaceType.Parking,
             "beachkiosk" => PlaceType.BeachKiosk,
             "bar" => PlaceType.Bar,
+            "pizzeria" => PlaceType.Pizzeria,
+            "cafe" => PlaceType.Cafe,
+            "beautystudio" => PlaceType.BeautyStudio,
             _ => throw new ValidationException(
                 $"Tipo de local inválido: \"{type.Trim()}\". " +
                 "Valores válidos: \"parking\" (estacionamento), \"beachKiosk\" " +
-                "(quiosque de praia) ou \"bar\"."),
+                "(quiosque de praia), \"bar\", \"pizzeria\" (pizzaria), " +
+                "\"cafe\" (café) ou \"beautyStudio\" (estúdio de beleza)."),
         };
     }
 
@@ -1264,7 +1278,7 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
     /// Preços e vagas conforme o tipo. Estacionamento: tabela obrigatória
     /// e valores validados (preços de 0 a 100000; vagas de 0 a 100000;
     /// total omitido assume <paramref name="currentTotalSpots"/> na edição
-    /// ou 0 na criação; livres omitidas assumem o total). Quiosque/bar:
+    /// ou 0 na criação; livres omitidas assumem o total). Demais tipos:
     /// tabela e vagas são ignoradas venham como vierem — devolve zeros
     /// para os registros internos 1-para-1 existirem sem significado.
     /// </summary>
@@ -1318,7 +1332,8 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
     /// <summary>
     /// Códigos aceitos, na ordem em que as respostas os devolvem: as 8
     /// históricas do estacionamento primeiro (resposta dele não muda de
-    /// ordem), depois as de quiosque/bar.
+    /// ordem), depois as de quiosque/bar e por fim as de
+    /// pizzaria/café/estúdio de beleza.
     /// </summary>
     private static readonly (string Code, Amenities Flag)[] AmenityCatalog =
     [
@@ -1338,6 +1353,12 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
         ("petFriendly", Amenities.PetFriendly),
         ("kidsArea", Amenities.KidsArea),
         ("tvSports", Amenities.TvSports),
+        ("delivery", Amenities.Delivery),
+        ("allYouCanEat", Amenities.AllYouCanEat),
+        ("woodFiredOven", Amenities.WoodFiredOven),
+        ("remoteWork", Amenities.RemoteWork),
+        ("onlineBooking", Amenities.OnlineBooking),
+        ("onSiteParking", Amenities.OnSiteParking),
     ];
 
     /// <summary>Comodidades que cada tipo pode oferecer (regra do servidor).</summary>
@@ -1355,6 +1376,21 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
                 | Amenities.OutdoorArea | Amenities.PetFriendly | Amenities.KidsArea
                 | Amenities.TvSports | Amenities.Accessible | Amenities.Pix
                 | Amenities.CreditCard,
+            // Pizzaria: as próprias (delivery/rodízio/forno a lenha) mais
+            // o conjunto comum de salão/pagamento dos demais tipos.
+            [PlaceType.Pizzeria] = Amenities.Delivery | Amenities.AllYouCanEat
+                | Amenities.WoodFiredOven | Amenities.Wifi | Amenities.OutdoorArea
+                | Amenities.PetFriendly | Amenities.KidsArea | Amenities.Accessible
+                | Amenities.Pix | Amenities.CreditCard,
+            // Café: wifi/trabalho remoto/pet friendly + salão/pagamento.
+            [PlaceType.Cafe] = Amenities.Wifi | Amenities.RemoteWork
+                | Amenities.PetFriendly | Amenities.OutdoorArea | Amenities.KidsArea
+                | Amenities.Accessible | Amenities.Pix | Amenities.CreditCard,
+            // Estúdio de beleza: agendamento online/estacionamento no
+            // local/acessibilidade + wifi e pagamento.
+            [PlaceType.BeautyStudio] = Amenities.OnlineBooking
+                | Amenities.OnSiteParking | Amenities.Accessible | Amenities.Wifi
+                | Amenities.Pix | Amenities.CreditCard,
         };
 
     private static string ValidAmenityCodes() =>
@@ -1424,12 +1460,15 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
     {
         PlaceType.BeachKiosk => 1,
         PlaceType.Bar => 2,
+        PlaceType.Pizzeria => 3,
+        PlaceType.Cafe => 4,
+        PlaceType.BeautyStudio => 5,
         _ => 0,
     };
 
     /// <summary>
     /// Chave de preço crescente dentro do grupo do tipo: primeira hora no
-    /// estacionamento, faixa no quiosque/bar (sem faixa vai por último).
+    /// estacionamento, faixa nos demais tipos (sem faixa vai por último).
     /// </summary>
     private static double PriceSortKeyAsc(ParkingLot lot) =>
         lot.Type == PlaceType.Parking

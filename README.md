@@ -3,21 +3,22 @@
 > **Marca:** o produto se chama **Maré** — *Veja como a cidade está agora* (antes, Parking). Internamente o código mantém os nomes históricos Parking (projetos, rotas `/parking-lots`, tabelas, pastas e zips) de propósito, para não quebrar banco nem instalações existentes; renomear o código é etapa separada e opcional.
 
 Backend do **Maré**, plataforma de descoberta e gestão de **locais** para
-várias cidades — **estacionamentos, quiosques de praia e bares** (campo
+várias cidades — **estacionamentos, quiosques de praia, bares, pizzarias,
+cafés e estúdios de beleza** (campo
 `type`): **busca pública com mapa** (sem login) e **área do dono** com
 autenticação JWT, CRUD dos locais, preços/vagas (estacionamento) ou faixa de
-preço/movimento ao vivo (quiosque/bar), **galeria de fotos** (até 8, a
+preço/movimento ao vivo (demais tipos), **galeria de fotos** (até 8, a
 primeira é a capa), **horário de funcionamento estruturado** com cálculo de
 **"aberto agora"** (que alimenta a página pública compartilhável do front),
-**comodidades** com filtro/ordenação na busca, **cardápio de quiosques e
-bares** (categorias e itens ordenados, com foto e destaque), **câmeras dos
+**comodidades** com filtro/ordenação na busca, **cardápio** (no estúdio de
+beleza, lista de serviços; categorias e itens ordenados, com foto e destaque), **câmeras dos
 locais** (HLS/snapshot público ou privado, qualquer tipo), **agenda de
 eventos e happy hour** (únicos ou semanais, janela pública de 14 dias e
 filtro "acontecendo hoje"), **métricas do
 dono**, **avaliações dos usuários** e **recuperação de senha** por link de
 e-mail.
 As rotas e tabelas mantêm os nomes históricos (`/parking-lots`,
-`/public/parking-lots`, tabela `ParkingLots`) para os três tipos — ver a
+`/public/parking-lots`, tabela `ParkingLots`) para todos os tipos — ver a
 seção **Tipos de local (multi-tipo)**.
 
 ## Stack e decisões
@@ -226,9 +227,9 @@ para cair no ponto correto do mapa. Para ver só um tipo:
 | GET | `/public/parking-lots` | — | **Busca pública** de locais ativos dos 3 tipos (filtros abaixo; `type` recorta o tipo) |
 | GET | `/public/parking-lots/{id}` | — | Detalhe público de um local ativo (qualquer tipo) |
 | GET | `/public/parking-lots/by-ids?ids=id1,id2` | — | Ativos de uma lista de ids (favoritos do aparelho; máx. 100, na ordem pedida) |
-| GET | `/public/parking-lots/{id}/menu` | — | Cardápio público do quiosque/bar (estacionamento/inativo/inexistente = 404) |
+| GET | `/public/parking-lots/{id}/menu` | — | Cardápio/serviços público (estacionamento/inativo/inexistente = 404) |
 | GET | `/public/parking-lots/{id}/weather` | — | Clima e condição do mar do quiosque (Open-Meteo, cache ~30 min; só quiosque ativo/aprovado, resto = 404; duas fontes fora = 503) — seção **Clima e condição do mar no quiosque** |
-| GET | `/public/parking-lots/{id}/night-plan?radiusKm=&limit=` | — | **Noite completa**: estacionamentos perto do bar/quiosque, ranqueados (aberto agora + vaga conhecida, distância, cupom/reserva) — seção **Noite completa** |
+| GET | `/public/parking-lots/{id}/night-plan?radiusKm=&limit=` | — | **Noite completa**: estacionamentos perto do destino (bar/quiosque/pizzaria/café/estúdio), ranqueados (aberto agora + vaga conhecida, distância, cupom/reserva) — seção **Noite completa** |
 | GET | `/public/parking-lots/{id}/events` | — | Agenda pública de eventos: ocorrências dos ativos em 14 dias (hoje até hoje+13, America/Sao_Paulo; a de ontem ainda rolando entra) — seção **Agenda de eventos e happy hour** |
 | GET | `/public/parking-lots/{id}/coupons` | — | Campanhas de cupom ativas na janela (esgotada marcada `exhausted`) — seção **Cupons** |
 | POST | `/public/parking-lots/{id}/coupons/{campaignId}/claim` | — ou Bearer (header `X-Device-Token`) | Pega um cupom (um por aparelho/campanha; logado, um por conta e vincula — seção **Conta do visitante**; recompensa com `pointsCost` exige login e saldo — seção **Pontos e fidelidade**) |
@@ -267,19 +268,19 @@ para cair no ponto correto do mapa. Para ver só um tipo:
 | POST | `/auth/login` | — | Autentica e retorna o JWT |
 | POST | `/auth/forgot-password` | — | Pede o link de redefinição (sempre 200 genérico) |
 | POST | `/auth/reset-password` | — | Redefine a senha com o token do link (uso único) |
-| POST | `/parking-lots` | Bearer | Cria local do `type` pedido (estacionamento com preços/vagas; quiosque/bar com faixa/movimento) |
+| POST | `/parking-lots` | Bearer | Cria local do `type` pedido (estacionamento com preços/vagas; demais tipos com faixa/movimento) |
 | GET | `/parking-lots` | Bearer | Lista os locais ativos do dono (todos os tipos) |
 | GET | `/parking-lots/{id}` | Bearer | Detalhe de um local do dono |
 | PUT | `/parking-lots/{id}` | Bearer | Edita dados (tipo imutável; preços/vagas ou faixa/movimento conforme o tipo) |
 | DELETE | `/parking-lots/{id}` | Bearer | Exclusão lógica (`IsActive = false`) |
-| PATCH | `/parking-lots/{id}/availability` | Bearer | Atualiza as vagas livres (só estacionamento; quiosque/bar = 400) |
-| PATCH | `/parking-lots/{id}/live-status` | Bearer | Informa o movimento ao vivo (só quiosque/bar; estacionamento = 400) |
+| PATCH | `/parking-lots/{id}/availability` | Bearer | Atualiza as vagas livres (só estacionamento; outro tipo = 400) |
+| PATCH | `/parking-lots/{id}/live-status` | Bearer | Informa o movimento ao vivo (demais tipos; estacionamento = 400) |
 | POST | `/parking-lots/{id}/photos` | Bearer | Adiciona fotos à galeria (multipart, campo `files`, uma ou várias; até 8 no total) |
 | DELETE | `/parking-lots/{id}/photos/{photoId}` | Bearer | Remove uma foto da galeria (registro e arquivo) |
 | PUT | `/parking-lots/{id}/photos/order` | Bearer | Reordena a galeria (`photoIds` com todas as fotos; a primeira vira a capa) |
 | POST | `/parking-lots/{id}/photo` | Bearer | Atalho legado: envia/substitui só a capa (multipart, campo `file`) |
 | DELETE | `/parking-lots/{id}/photo` | Bearer | Atalho legado: remove só a capa (a próxima assume) |
-| GET | `/parking-lots/{id}/menu` | Bearer | Cardápio do quiosque/bar do dono (estacionamento = 400) — seção **Cardápio** |
+| GET | `/parking-lots/{id}/menu` | Bearer | Cardápio/serviços do dono (estacionamento = 400) — seção **Cardápio** |
 | POST/PUT/DELETE | `/parking-lots/{id}/menu/categories[/{categoryId}]` | Bearer | Categorias do cardápio (criar/renomear/excluir com cascata) |
 | PUT | `/parking-lots/{id}/menu/categories/order` | Bearer | Reordena as categorias (`categoryIds` com todas) |
 | POST | `/parking-lots/{id}/menu/categories/{categoryId}/items` | Bearer | Cria item no fim da categoria (preço 0 = "consultar") |
@@ -309,12 +310,12 @@ para cair no ponto correto do mapa. Para ver só um tipo:
 | `neighborhood` | `neighborhood=Centro` | Filtra pelo bairro (também sem acento/caixa). |
 | `latitude` + `longitude` | `latitude=-23.9608&longitude=-46.3336` | Devem vir juntas. Preenche `distanceKm` e ordena do mais perto para o mais longe. |
 | `radiusKm` | `radiusKm=2` | Exige coordenadas; maior que 0 e no máximo 100. Filtra pela distância. |
-| `onlyAvailable` | `onlyAvailable=true` | Só **estacionamentos** com vagas livres > 0 (quiosque/bar não tem vagas e fica fora). |
+| `onlyAvailable` | `onlyAvailable=true` | Só **estacionamentos** com vagas livres > 0 (os demais tipos não têm vagas e ficam fora). |
 | `onlyOpenNow` | `onlyOpenNow=true` | Só abertos agora pelo horário cadastrado (America/Sao_Paulo). Sem horário cadastrado fica fora. |
 | `onlyWithCoupon` | `onlyWithCoupon=true` | Só locais com cupom pegável agora (campanha ativa, na janela e não esgotada — seção **Cupons**). |
 | `onlyHappeningToday` | `onlyHappeningToday=true` | Só locais com evento da agenda **hoje** (America/Sao_Paulo; inclui o de ontem ainda rolando por virada de madrugada). Combinável com os demais filtros — seção **Agenda de eventos e happy hour**. |
 | `amenities` | `amenities=wifi,pix` | Comodidades exigidas, separadas por vírgula, lógica **E** (precisa ter todas). Códigos: `covered`, `cameras`, `valet`, `motorcycles`, `evCharging`, `accessible`, `pix`, `creditCard`, `beachService`, `showers`, `wifi`, `liveMusic`, `outdoorArea`, `petFriendly`, `kidsArea`, `tvSports`. Código desconhecido retorna 400. |
-| `sort` | `sort=priceAsc` | Ordenação: `distance`, `priceAsc`, `priceDesc`, `name` ou `rating` (melhor avaliados). Preço = **primeira hora** no estacionamento e **faixa `priceLevel`** no quiosque/bar (sem faixa por último nos dois sentidos); na busca de todos os tipos, agrupa estacionamentos → quiosques → bares e ordena pelo preço dentro do grupo (preço/hora e faixa não são comparáveis). Omitido mantém o padrão (distância com coordenadas, nome sem). Valor inválido retorna 400. |
+| `sort` | `sort=priceAsc` | Ordenação: `distance`, `priceAsc`, `priceDesc`, `name` ou `rating` (melhor avaliados). Preço = **primeira hora** no estacionamento e **faixa `priceLevel`** nos demais tipos (sem faixa por último nos dois sentidos); na busca de todos os tipos, agrupa estacionamentos → quiosques → bares → pizzarias → cafés → estúdios de beleza e ordena pelo preço dentro do grupo (preço/hora e faixa não são comparáveis). Omitido mantém o padrão (distância com coordenadas, nome sem). Valor inválido retorna 400. |
 
 Sem coordenadas e sem `sort`, a lista vem ordenada por nome e `distanceKm` vem `null`. Cada item traz
 id, `type`, nome, endereço, bairro, `postalCode` (CEP normalizado
@@ -343,17 +344,24 @@ Erro de validação de campo de formulário retorna o formato padrão do ASP.NET
 
 ## Tipos de local (multi-tipo)
 
-O Maré cadastra três tipos de local na **mesma base** — busca/mapa,
+O Maré cadastra seis tipos de local na **mesma base** — busca/mapa,
 galeria, avaliações, métricas, favoritos e horário/"aberto agora" são os
 mesmos; muda o que faz sentido para cada tipo. O campo é `type`:
-`"parking"` (estacionamento), `"beachKiosk"` (quiosque de praia) ou `"bar"`.
+`"parking"` (estacionamento), `"beachKiosk"` (quiosque de praia), `"bar"`,
+`"pizzeria"` (pizzaria), `"cafe"` (café) ou `"beautyStudio"` (estúdio de
+beleza). Pizzaria, café e estúdio se comportam como bar/quiosque:
+`description`, `priceLevel`, `liveStatus`, `tags`, cardápio (no estúdio,
+lista de serviços na mesma estrutura), agenda, cupons/pontos e reserva
+(mesa; no estúdio, horário — mesma mecânica, capacidade por local), sem
+vagas nem preço por hora. A **Noite completa** aceita os três como
+destino; **clima/mar** continua só no quiosque (`404` nos demais).
 **Decisão de compatibilidade:** rotas (`/parking-lots`,
 `/public/parking-lots`), tabela (`ParkingLots`) e entidade (`ParkingLot`)
-mantêm os nomes históricos para os três tipos — renomear quebraria o front,
+mantêm os nomes históricos para todos os tipos — renomear quebraria o front,
 as migrations e os favoritos já salvos nos aparelhos sem ganho para o
 usuário. Quem distingue é o `type`, presente no DTO público e no do dono.
 
-| | `parking` | `beachKiosk` / `bar` |
+| | `parking` | demais tipos |
 |---|---|---|
 | Preço | `priceTable` (primeira hora, adicional, diária, mensalidade) — **obrigatória** | `priceLevel`: faixa de 1 (mais barato) a 4 (mais caro), ou `null` |
 | Lotação | Vagas (`totalSpots`/`availableSpots` + `PATCH .../availability`) | Movimento ao vivo `liveStatus`: `"unknown"`, `"quiet"`, `"moderate"`, `"busy"` + `PATCH .../live-status` |
@@ -364,7 +372,7 @@ Regras do contrato (criação e edição):
 - **Tipo imutável**: na criação, `type` omitido/null assume `"parking"`;
   na edição, omitido ou igual ao salvo é ok, **diferente retorna 400**
   (para mudar de tipo, exclua e cadastre de novo). Tipo inválido é 400.
-- **Campos novos** (os três tipos): `description` (texto livre, até 600
+- **Campos novos** (todos os tipos): `description` (texto livre, até 600
   caracteres), `priceLevel` (1–4), `liveStatus` e `tags` (etiquetas livres:
   máx. 8, cada uma de 2 a 30 caracteres após aparar, duplicatas sem
   diferenciar caixa/acentos removidas mantendo a primeira grafia).
@@ -383,13 +391,13 @@ Regras do contrato (criação e edição):
 - **Estacionamento normaliza** `priceLevel`/`liveStatus` válidos para
   `null`/`"unknown"` (valores inválidos continuam sendo 400). Vagas e
   preços funcionam como sempre.
-- **Quiosque/bar dispensa** `priceTable` e vagas: podem vir omitidas/null
+- **Os demais tipos dispensam** `priceTable` e vagas: podem vir omitidas/null
   e, se vierem, são **ignoradas** (os registros internos 1-para-1 nascem
   zerados, sem quebrar as relações). `PATCH .../availability` num
-  quiosque/bar retorna **400** apontando o movimento ao vivo.
+  local que não é estacionamento retorna **400** apontando o movimento ao vivo.
 - **`PATCH /parking-lots/{id}/live-status`** com
   `{ "liveStatus": "busy" }`: só o dono (outro dono = 404), só
-  quiosque/bar (estacionamento = 400), atualiza o carimbo em UTC e devolve
+  demais tipos (estacionamento = 400), atualiza o carimbo em UTC e devolve
   o local atualizado no DTO da área do dono.
 - **Comodidades por tipo** (validadas no servidor; código de outro tipo é
   400 nomeando o código): `parking` = `covered`, `cameras`, `valet`,
@@ -397,15 +405,20 @@ Regras do contrato (criação e edição):
   `beachKiosk` = `beachService`, `showers`, `wifi`, `liveMusic`,
   `outdoorArea`, `petFriendly`, `kidsArea`, `accessible`, `pix`,
   `creditCard`; `bar` = `wifi`, `liveMusic`, `outdoorArea`, `petFriendly`,
-  `kidsArea`, `tvSports`, `accessible`, `pix`, `creditCard`. O filtro
+  `kidsArea`, `tvSports`, `accessible`, `pix`, `creditCard`; `pizzeria` =
+  `delivery`, `allYouCanEat`, `woodFiredOven`, `wifi`, `outdoorArea`,
+  `petFriendly`, `kidsArea`, `accessible`, `pix`, `creditCard`; `cafe` =
+  `wifi`, `remoteWork`, `petFriendly`, `outdoorArea`, `kidsArea`,
+  `accessible`, `pix`, `creditCard`; `beautyStudio` = `onlineBooking`,
+  `onSiteParking`, `accessible`, `wifi`, `pix`, `creditCard`. O filtro
   público `amenities` continua com lógica **E**.
 - **Busca**: `type` filtra (omitido/vazio/`all` = todos); `onlyAvailable`
   só devolve estacionamento com vagas; `sort=priceAsc/priceDesc` ordena
-  estacionamento pela primeira hora e quiosque/bar pela faixa (sem faixa
+  estacionamento pela primeira hora e os demais tipos pela faixa (sem faixa
   por último), agrupando por tipo na busca de todos (ver tabela de
   parâmetros); o texto da busca casa também `description` e `tags`.
 
-O **cardápio** de quiosque/bar (categorias e itens com preço) chegou na
+O **cardápio** (categorias e itens com preço; no estúdio, serviços) chegou na
 etapa seguinte — ver a seção **Cardápio de quiosques e bares** logo
 abaixo. Câmera ao vivo e **reserva de mesa/vaga** também já chegaram —
 ver as seções **Câmeras dos locais** e **Reserva de mesa e vaga**.
@@ -750,10 +763,11 @@ rótulo da próxima abertura.
 
 ## Comodidades
 
-Cada local pode oferecer comodidades de uma **lista fechada** de 16 itens,
+Cada local pode oferecer comodidades de uma **lista fechada** de 22 itens,
 gravadas como enum de flags (`Amenities`) numa coluna `int` de
-`ParkingLots` (migration `AddAmenities`; as 8 de quiosque/bar entraram como
-bits novos na etapa multi-tipo, sem migration de coluna) — sem tabela de
+`ParkingLots` (migration `AddAmenities`; as de quiosque/bar e as de
+pizzaria/café/estúdio entraram como bits novos no fim do enum, sem
+migration de coluna e sem renumerar os existentes) — sem tabela de
 junção para uma lista pequena e estável, e o filtro da busca vira um AND de
 bits. Na API elas vão e voltam como **códigos**: as históricas do
 estacionamento — `covered` (coberto), `cameras` (câmeras), `valet`
@@ -762,10 +776,15 @@ elétrico), `accessible` (acessível), `pix` (aceita Pix) e `creditCard`
 (aceita cartão) — e as de quiosque/bar — `beachService` (serviço de praia),
 `showers` (chuveiro), `wifi`, `liveMusic` (música ao vivo), `outdoorArea`
 (área externa), `petFriendly`, `kidsArea` (espaço kids) e `tvSports` (TV
-com esporte). Os rótulos em português são responsabilidade do front.
+com esporte) — e as de pizzaria/café/estúdio — `delivery` (entrega),
+`allYouCanEat` (rodízio), `woodFiredOven` (forno a lenha), `remoteWork`
+(trabalho remoto), `onlineBooking` (agendamento online) e
+`onSiteParking` (estacionamento no local). `wifi`, `petFriendly` e
+`accessible` são reusados onde o significado é o mesmo. Os rótulos em
+português são responsabilidade do front.
 
 **Cada tipo tem seu conjunto válido** (ver a tabela na seção **Tipos de
-local**): `accessible`, `pix` e `creditCard` valem para os três; o resto é
+local**): `accessible`, `pix` e `creditCard` valem para todos; o resto é
 do tipo. Código conhecido mas de outro tipo (ex.: `covered` num bar,
 `wifi` num estacionamento) retorna 400 nomeando o código e listando os
 válidos para aquele tipo — a validação é do servidor, não só do front.
@@ -879,8 +898,9 @@ Storage__S3__Region=auto                            # no R2 é sempre "auto" (pa
 ## Seed de locais de exemplo
 
 Para ver busca, mapa, galeria e "aberto agora" com volume, há um seed de
-demonstração com **24 locais fictícios — 12 estacionamentos, 6 quiosques de
-praia e 6 bares** (nomes inventados, sem marcas reais; os endereços de
+demonstração com **30 locais fictícios — 12 estacionamentos, 6 quiosques de
+praia, 6 bares, 2 pizzarias, 2 cafés e 2 estúdios de beleza** (nomes
+inventados, sem marcas reais; os endereços de
 exemplo ficam em bairros de Santos — Gonzaga, Boqueirão, Centro, Vila
 Mathias, Encruzilhada, Ponta da Praia, Aparecida, Embaré, José Menino e
 Campo Grande — mas é só dado de demonstração, o sistema é para várias
@@ -906,8 +926,8 @@ rodar de novo não duplica nada — o usuário demo é localizado pelo e-mail e
 cada local por **tipo + nome + bairro** — e **não sobrescreve** edições que
 você tenha feito nos exemplos (vagas, fotos, horários, comodidades,
 descrição); apenas completa o que estiver faltando. **Quem rodou o seed
-antigo** (só os 12 estacionamentos, já com fotos/avaliações/métricas) ganha
-**só os 12 locais novos completos** ao rodar de novo: as guardas de fotos,
+antigo** (sem os tipos mais recentes, já com fotos/avaliações/métricas) ganha
+**só os locais novos completos** ao rodar de novo: as guardas de fotos,
 avaliações e histórico são **por lote** — lote antigo que já tem qualquer
 foto/avaliação/evento fica intocado (o histórico dele não é regenerado) e
 só lote sem nada daquilo recebe o conteúdo fictício; a segunda execução não
@@ -915,21 +935,21 @@ cria nada novo. Os exemplos já nascem com comodidades variadas; rodar de
 novo **preenche as comodidades** dos exemplos que estiverem sem nenhuma,
 sem tocar nos que já tiverem alguma. O **histórico fictício de métricas**
 dos últimos 30 dias (funil coerente, incluindo aberturas de cardápio
-`menuView` nos quiosques/bares e `cameraView` onde há câmera pública;
-fins de semana mais fortes na praia,
-nos quiosques e nos bares), os **cardápios fictícios** dos 6 quiosques
-e 6 bares (categorias típicas do perfil de cada um — Porções, Pratos,
-Lanches, Bebidas, Drinks, Sobremesas —, 12–17 itens por local com
+`menuView` nos locais com cardápio/serviços e `cameraView` onde há câmera
+pública; fins de semana mais fortes na praia, nos quiosques, bares e
+pizzarias), os **cardápios fictícios** dos 6 quiosques, 6 bares,
+2 pizzarias e 2 cafés e as **listas de serviços** dos 2 estúdios
+(categorias típicas do perfil de cada um, 9–17 itens por local com
 nomes, descrições e preços plausíveis, 2–3 destaques, um esgotado em
 alguns, preço "consultar" onde faz sentido e fotos abstratas no tema
-em parte dos itens; 12 cardápios e 175 itens no total, só onde ainda
+em parte dos itens; 18 cardápios/serviços e 247 itens no total, só onde ainda
 não houver categoria nenhuma), as **avaliações fictícias** dos últimos 60 dias
 (nomes e comentários em português do tipo do local, notas coerentes com o
 perfil de cada lote, algumas com resposta do dono) e a **galeria de fotos
 de exemplo** (3–5 imagens abstratas elegantes no tema, geradas localmente e
 embutidas no projeto em `src/Parking.Infrastructure/Data/Seed/Assets`,
 copiadas para os uploads pelo mesmo caminho do upload real, reaproveitando
-os mesmos assets nos três tipos) seguem esse critério por lote; rodar de
+os mesmos assets em todos os tipos) seguem esse critério por lote; rodar de
 novo não duplica nem apaga dado real registrado nos exemplos. As
 **câmeras de demonstração** seguem o mesmo critério: uma câmera pública
 "Câmera de demonstração" (stream HLS de teste público da Mux,
@@ -941,15 +961,16 @@ câmera real. Quem já tinha rodado o seed antes (histórico já gerado)
 ganha as câmeras de demonstração, mas o histórico antigo não é
 regenerado — `cameraView` no histórico só nasce em lote que ainda não
 tinha evento nenhum. As **campanhas de cupom de exemplo** seguem o mesmo
-critério: "10% na primeira hora" no primeiro estacionamento, "Caipirinha
-em dobro" no primeiro quiosque e "Porção grátis acima de R$ 80" no
-primeiro bar, ativas e válidas por **60 dias a partir da primeira
+critério: uma no primeiro local de cada tipo ("10% na primeira hora",
+"Caipirinha em dobro", "Porção grátis acima de R$ 80", "Pizza doce grátis
+no rodízio", "Café coado em dobro" e "10% na primeira manicure"), ativas
+e válidas por **60 dias a partir da primeira
 execução**, **só onde o local ainda não tiver campanha nenhuma**; rodar
 de novo não duplica nem renova a validade, e nenhum cupom pego fictício é
 gerado (quem testar pega o dele de verdade — seção **Cupons**). A
-**agenda de eventos de exemplo** segue o mesmo critério: cada quiosque
-e bar ganha dois eventos semanais (happy hour de sexta, música de
-sábado, feijoada de domingo, jogo na TV...) e um único com data
+**agenda de eventos de exemplo** segue o mesmo critério: cada local que
+não é estacionamento ganha dois eventos semanais (happy hour, música,
+rodízio, brunch, terça da manicure...) e um único com data
 relativa ao dia do seed (hoje, amanhã ou próximo sábado, girando por
 local — base semeada do zero sempre tem "acontecendo hoje"), e o
 primeiro estacionamento ganha uma promoção semanal de sábado, **só
@@ -957,8 +978,8 @@ onde o local ainda não tiver evento nenhum**; rodar de novo não
 duplica, evento único vencido não é renovado (os semanais mantêm a
 agenda viva) e nenhum aviso da central é gerado pelo seed — seção
 **Agenda de eventos e happy hour**. As **reservas de exemplo** são só
-a configuração ligada em 2 estacionamentos (capacidade 10), 2
-quiosques (8) e 2 bares (6), **só onde ainda estiver desligado**;
+a configuração ligada nos 2 primeiros de cada tipo (capacidades
+10/8/6/8/6/4), **só onde ainda estiver desligado**;
 rodar de novo não muda nada e nenhuma reserva fictícia é criada —
 seção **Reserva de mesa e vaga**.
 
@@ -2446,7 +2467,8 @@ mensagem acima.
 
 ## Noite completa
 
-Estacionamentos perto do bar/quiosque para deixar o carro e ir a pé:
+Estacionamentos perto do destino (bar, quiosque, pizzaria, café ou
+estúdio de beleza) para deixar o carro e ir a pé:
 **`GET /public/parking-lots/{id}/night-plan?radiusKm=2&limit=5`**, sem
 login. **Sem migration**, sem mudança de modelo, sem variável nova e
 sem pacote novo — sobe junto com a API, nos dois providers (SQL Server
@@ -2455,12 +2477,13 @@ e PostgreSQL). Preserve seu `appsettings.Development.json` e
 rota já cai no `/public/*` do Caddy e no Render não há nada para
 configurar.
 
-**Destino:** só bar ou quiosque de praia **ativo e aprovado**.
+**Destino:** bar, quiosque de praia, pizzaria, café ou estúdio de beleza
+**ativo e aprovado**.
 Inexistente, pendente/recusado/suspenso ou desativado responde o
 mesmo `404 { "error": "Local não encontrado." }` do detalhe público,
 sem vazar existência nem estado. Destino **estacionamento** ativo e
 aprovado é `400` em português — decisão de produto: a Noite completa
-parte de bar ou quiosque e sugere onde estacionar, então partir de um
+parte de um destino e sugere onde estacionar, então partir de um
 estacionamento não faz sentido no fluxo (estacionamento fora do ar
 continua 404 genérico, como qualquer local não público).
 
@@ -2471,7 +2494,7 @@ tipo `radiusKm=abc`/`limit=2.5` — é `400` em português
 (`{ "error": "..." }`), recusado antes de olhar o destino.
 
 **Resposta 200** (camelCase): `destination` (DTO público de sempre do
-bar/quiosque, com `distanceKm` null), `generatedAtUtc` (instante em
+destino, com `distanceKm` null), `generatedAtUtc` (instante em
 que o plano foi montado, UTC — aberto agora, vagas e cupom são o
 retrato desse instante), `radiusKm` (o raio efetivamente usado) e
 `suggestions[]`, cada uma com:
@@ -2519,12 +2542,60 @@ existe — detalhe público para o destino e busca pública
 sem duplicar regra de aberto agora, cupom pegável ou disponibilidade.
 
 **Como testar:** 1) suba a API (perfil http, porta 5096); 2) pegue o
-id de um bar ou quiosque aprovado na busca pública e chame
+id de um destino aprovado na busca pública e chame
 `GET /public/parking-lots/{id}/night-plan` — 200 com `destination`,
 `radiusKm: 2` e até 5 sugestões ranqueadas, cada uma com
 `distanceKm`, `walkingMinutes` e `reasons`; 3)
 `?radiusKm=0.5&limit=3` recorta raio e quantidade, e
 `?radiusKm=20` ou `?limit=0` é 400 em português; 4) o id de um
-estacionamento aprovado é 400 dizendo que a Noite completa parte de
-bar ou quiosque; 5) id inexistente ou de local pendente é o 404
+estacionamento aprovado é 400 dizendo que a Noite completa não parte de
+estacionamento; 5) id inexistente ou de local pendente é o 404
 genérico de sempre.
+
+
+## Pizzarias, cafés e estúdios de beleza
+
+Etapa de 28/12/2026: três tipos novos na mesma base — `"pizzeria"`
+(pizzaria), `"cafe"` (café) e `"beautyStudio"` (estúdio de beleza) —
+com o comportamento de bar/quiosque (ver **Tipos de local**):
+`description`, `priceLevel`, `liveStatus`, `tags`, cardápio (no estúdio,
+lista de serviços na mesma estrutura de categorias/itens), agenda,
+cupons/pontos e reserva de mesa (no estúdio, de horário; mesma mecânica
+e capacidade por local). Sem vagas nem preço por hora — `priceTable`/
+vagas enviados são ignorados e `PATCH .../availability` é 400. O tipo
+continua imutável na edição, a busca pública filtra por `type` com os
+valores novos, a **Noite completa** aceita os três como destino e
+**clima/mar** continua só no quiosque (`404` nos três). A solicitação
+de acesso de dono (`placeType`) também aceita os tipos novos.
+
+**Comodidades novas** (bits novos no fim do enum `Amenities`, sem
+renumerar): `delivery`, `allYouCanEat` (rodízio) e `woodFiredOven`
+(forno a lenha) na pizzaria; `remoteWork` (trabalho remoto) no café,
+reusando `wifi` e `petFriendly`; `onlineBooking` (agendamento online) e
+`onSiteParking` (estacionamento no local) no estúdio, reusando
+`accessible`. Conjuntos válidos completos por tipo na seção **Tipos de
+local**; código de outro tipo é 400 nomeando o código, como sempre.
+
+**Sem migration**: o tipo já é gravado como texto (coluna `Type`,
+`varchar(20)` — `"beautyStudio"` cabe) e as comodidades como `int` de
+flags, então nenhum dos dois providers muda de schema
+(`dotnet ef migrations has-pending-model-changes` limpo nos dois).
+Nenhuma variável de ambiente nem pacote novo. Preserve seu
+`appsettings.Development.json` e `wwwroot/uploads` ao substituir a
+pasta, como sempre; no Render/Neon é só o deploy do código.
+
+**Seed**: 2 pizzarias, 2 cafés e 2 estúdios fictícios novos (30 locais
+no total), aprovados, do dono demo, sem telefone real, com horários,
+comodidades, cardápio/serviços, agenda, cupom no primeiro de cada tipo
+e reservas ligadas (capacidades 8/6/4). Idempotente como sempre: quem
+já tinha o seed ganha só os 6 novos; rodar de novo não cria nada.
+
+**Como testar:** 1) suba a API (perfil http, porta 5096) e rode o seed
+em Development; 2) `GET /public/parking-lots?type=pizzeria` (idem
+`cafe`/`beautyStudio`) devolve os exemplos, e
+`?amenities=delivery`/`remoteWork`/`onlineBooking` filtra; 3) crie uma
+pizzaria/café/estúdio na área do dono com as comodidades do tipo,
+aprove e confira detalhe, cardápio/serviços, cupom e reserva;
+4) `GET /public/parking-lots/{id}/night-plan` num dos três devolve os
+estacionamentos perto, e `/weather` nos três é 404; 5) editar trocando
+o `type` é 400.

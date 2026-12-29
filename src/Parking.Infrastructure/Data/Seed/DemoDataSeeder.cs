@@ -16,15 +16,19 @@ public record DemoSeedResult(bool UserCreated, string DemoUserName,
     int PhotosCreated, int PhotoLotsFilled,
     int MenusCreated, int MenuItemsCreated, int CamerasCreated,
     int CouponsCreated, int PlaceEventsCreated, int RewardsCreated = 0,
-    int ReservationsEnabledCount = 0);
+    int ReservationsEnabledCount = 0,
+    int PizzeriasCreated = 0, int PizzeriasAlreadyExisted = 0,
+    int CafesCreated = 0, int CafesAlreadyExisted = 0,
+    int BeautyStudiosCreated = 0, int BeautyStudiosAlreadyExisted = 0);
 
 /// <summary>
-/// Seed de demonstração: usuário dono demo + 24 locais fictícios — 12
-/// estacionamentos, 6 quiosques de praia e 6 bares (nomes inventados, sem
+/// Seed de demonstração: usuário dono demo + 30 locais fictícios — 12
+/// estacionamentos, 6 quiosques de praia, 6 bares, 2 pizzarias, 2 cafés
+/// e 2 estúdios de beleza (nomes inventados, sem
 /// marcas reais; os endereços de exemplo ficam em bairros de Santos, mas
 /// é só dado de demonstração — o sistema é para várias cidades) — para
 /// exercitar busca, mapa, galeria de fotos e "aberto agora" com volume de
-/// verdade nos três tipos.
+/// verdade em todos os tipos.
 ///
 /// Só roda quando chamado explicitamente (<c>--seed</c>, ver Program.cs) e
 /// só em Development. É <b>idempotente</b>: o usuário demo é localizado pelo
@@ -105,7 +109,7 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
             var lot = ParkingLot.Create(user.Id, spec.Type, spec.Name, spec.Address,
                 spec.Neighborhood, spec.Latitude, spec.Longitude, phone: null,
                 whatsApp: null, openingHours: null);
-            // Quiosque/bar: tabela e vagas nascem zeradas (registros
+            // Demais tipos: tabela e vagas nascem zeradas (registros
             // internos sem significado; o que vale é faixa + movimento).
             lot.AttachPriceTable(PriceTable.Create(lot.Id, spec.FirstHour, spec.AdditionalHour,
                 spec.DailyRate, spec.MonthlyRate));
@@ -145,8 +149,8 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
         // câmera pública de verdade.
         var camerasCreated = await SeedDemoCamerasAsync(demoLots, cancellationToken);
 
-        // Campanhas de cupom de exemplo: uma num estacionamento, uma num
-        // quiosque e uma num bar, só onde o local ainda não tiver campanha
+        // Campanhas de cupom de exemplo: uma no primeiro local de cada
+        // tipo, só onde o local ainda não tiver campanha
         // nenhuma. Sem cupom pego fictício: código de exemplo poluindo a
         // base não ajuda ninguém — quem testar pega o dele de verdade.
         var couponsCreated = await SeedDemoCouponsAsync(demoLots, cancellationToken);
@@ -157,8 +161,8 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
         // central: seed não gera notificação nem saldo.
         var rewardsCreated = await SeedDemoRewardAsync(demoLots, cancellationToken);
 
-        // Reservas de mesa/vaga de exemplo: ligadas em 2 estacionamentos,
-        // 2 quiosques e 2 bares (capacidades 10/8/6), só onde ainda
+        // Reservas de mesa/vaga/horário de exemplo: ligadas nos 2
+        // primeiros de cada tipo (capacidades 10/8/6/8/6/4), só onde ainda
         // estiver desligado. Sem reserva fictícia e sem aviso: quem
         // testar pede a dele de verdade com outra conta.
         var reservationsEnabled = await SeedDemoReservationsAsync(
@@ -231,7 +235,8 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
         var (photosCreated, photoLotsFilled) =
             await SeedDemoPhotosAsync(demoLots, cancellationToken);
 
-        // Cardápios fictícios dos quiosques/bares de exemplo: mesmo
+        // Cardápios/serviços fictícios dos exemplos que não são
+        // estacionamento: mesmo
         // critério por lote — só gera onde ainda não houver categoria
         // nenhuma. Cardápio já montado/editado (mesmo que só uma
         // categoria vazia criada pelo dono) fica intocado.
@@ -248,7 +253,13 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
             existingByType.GetValueOrDefault(PlaceType.Bar),
             eventsCreated, reviewsCreated, photosCreated, photoLotsFilled,
             menusCreated, menuItemsCreated, camerasCreated, couponsCreated,
-            placeEventsCreated, rewardsCreated, reservationsEnabled);
+            placeEventsCreated, rewardsCreated, reservationsEnabled,
+            createdByType.GetValueOrDefault(PlaceType.Pizzeria),
+            existingByType.GetValueOrDefault(PlaceType.Pizzeria),
+            createdByType.GetValueOrDefault(PlaceType.Cafe),
+            existingByType.GetValueOrDefault(PlaceType.Cafe),
+            createdByType.GetValueOrDefault(PlaceType.BeautyStudio),
+            existingByType.GetValueOrDefault(PlaceType.BeautyStudio));
     }
 
     /// <summary>
@@ -303,10 +314,11 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
     }
 
     /// <summary>
-    /// Campanhas de cupom de exemplo em três locais: o primeiro
-    /// estacionamento ("10% na primeira hora"), o primeiro quiosque
-    /// ("Caipirinha em dobro") e o primeiro bar ("Porção grátis acima de
-    /// R$ 80"), ativas e válidas por 60 dias a partir da primeira execução
+    /// Campanhas de cupom de exemplo no primeiro local de cada tipo:
+    /// estacionamento ("10% na primeira hora"), quiosque
+    /// ("Caipirinha em dobro"), bar ("Porção grátis acima de
+    /// R$ 80"), pizzaria, café e estúdio de beleza, ativas e válidas por
+    /// 60 dias a partir da primeira execução
     /// do seed. Idempotente por lote: só cria onde o local ainda não tiver
     /// NENHUMA campanha — campanha real ou editada nunca é tocada, rodar de
     /// novo não duplica nem renova a validade, e nenhum cupom pego
@@ -330,6 +342,18 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
                 "Porção grátis acima de R$ 80",
                 "Em contas acima de R$ 80, uma porção da casa é grátis. " +
                 "Mostre o código ao fechar a conta, um cupom por mesa.", 50),
+            (demoLots.FirstOrDefault(d => d.Spec.Type == PlaceType.Pizzeria).Lot,
+                "Pizza doce grátis no rodízio",
+                "No rodízio, mostre o código e ganhe uma pizza doce pequena " +
+                "para a mesa. Um cupom por mesa, válido no salão.", 50),
+            (demoLots.FirstOrDefault(d => d.Spec.Type == PlaceType.Cafe).Lot,
+                "Café coado em dobro",
+                "Peça um café coado e o segundo é por conta da casa. " +
+                "Válido para consumo no local, um cupom por pessoa.", 50),
+            (demoLots.FirstOrDefault(d => d.Spec.Type == PlaceType.BeautyStudio).Lot,
+                "10% na primeira manicure",
+                "Mostre o código no atendimento e ganhe 10% de desconto na " +
+                "primeira manicure. Um cupom por pessoa.", 50),
         };
         var targetIds = targets
             .Where(t => t.Lot is not null)
@@ -406,9 +430,10 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
     }
 
     /// <summary>
-    /// Reservas de mesa/vaga de exemplo: liga as reservas nos dois
-    /// primeiros estacionamentos (capacidade 10 vagas), dois primeiros
-    /// quiosques (8 mesas) e dois primeiros bares (6 mesas) da lista,
+    /// Reservas de mesa/vaga/horário de exemplo: liga as reservas nos
+    /// dois primeiros de cada tipo da lista (estacionamento 10 vagas,
+    /// quiosque 8 mesas, bar 6 mesas, pizzaria 8 mesas, café 6 mesas e
+    /// estúdio de beleza 4 horários),
     /// só onde ainda estiver desligado — local já ligado (pelo seed
     /// anterior ou pelo dono, com a capacidade que ele escolheu) fica
     /// intocado, então rodar de novo não muda nada. Nenhuma reserva
@@ -431,6 +456,10 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
             {
                 PlaceType.Parking => 10,
                 PlaceType.BeachKiosk => 8,
+                PlaceType.Bar => 6,
+                PlaceType.Pizzeria => 8,
+                PlaceType.Cafe => 6,
+                PlaceType.BeautyStudio => 4,
                 _ => 6,
             };
             lot.SetReservationSettings(enabled: true, capacity);
@@ -443,7 +472,8 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
     }
 
     /// <summary>
-    /// Agenda de eventos de exemplo: cada quiosque/bar ganha dois
+    /// Agenda de eventos de exemplo: cada local que não é
+    /// estacionamento ganha dois
     /// semanais (happy hour de sexta, música de sábado, feijoada de
     /// domingo, jogo na TV...) e um único com data relativa ao dia do
     /// seed (hoje, amanhã ou no próximo sábado, girando por local) —
@@ -586,6 +616,78 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
                 "DJ convidado tocando do fim da tarde até o anoitecer, " +
                 "na areia em frente ao quiosque.",
                 oneOffDate, "17:00", "21:00");
+            yield break;
+        }
+
+
+        if (type == PlaceType.Pizzeria)
+        {
+            yield return Weekly("Rodízio de terça a quinta",
+                PlaceEventCategory.Promotion,
+                "Rodízio de pizzas salgadas e doces com preço promocional " +
+                "de terça a quinta, no salão.",
+                DayOfWeek.Tuesday, "18:00", "22:00");
+            yield return (position % 2) switch
+            {
+                0 => Weekly("Voz e violão no sábado", PlaceEventCategory.LiveMusic,
+                    "MPB ao vivo no salão, sem couvert para quem está no rodízio.",
+                    DayOfWeek.Saturday, "19:30", "22:30"),
+                _ => Weekly("Delivery em dobro na quarta", PlaceEventCategory.Promotion,
+                    "Na quarta, a segunda pizza do delivery sai com metade do preço.",
+                    DayOfWeek.Wednesday, "18:00", "23:00"),
+            };
+            yield return OneOff("Noite da pizza em dobro",
+                PlaceEventCategory.Promotion,
+                "Noite especial: pediu uma pizza grande no salão, a segunda " +
+                "é por conta da casa.",
+                oneOffDate, "18:00", "23:00");
+            yield break;
+        }
+
+        if (type == PlaceType.Cafe)
+        {
+            yield return Weekly("Brunch de sábado",
+                PlaceEventCategory.Other,
+                "Brunch completo aos sábados: cafés, pães, frutas e bolo do dia.",
+                DayOfWeek.Saturday, "08:00", "11:00");
+            yield return (position % 2) switch
+            {
+                0 => Weekly("Clube do livro de quarta", PlaceEventCategory.Other,
+                    "Encontro de leitura com café coado liberado para os participantes.",
+                    DayOfWeek.Wednesday, "16:00", "18:00"),
+                _ => Weekly("Café coado da tarde", PlaceEventCategory.Promotion,
+                    "De segunda a sexta à tarde, café coado com preço promocional.",
+                    DayOfWeek.Thursday, "15:00", "18:00"),
+            };
+            yield return OneOff("Degustação de cafés especiais",
+                PlaceEventCategory.Other,
+                "Degustação guiada de grãos da estação, com harmonização de doces.",
+                oneOffDate, "10:00", "12:00");
+            yield break;
+        }
+
+        if (type == PlaceType.BeautyStudio)
+        {
+            yield return Weekly("Terça da manicure",
+                PlaceEventCategory.Promotion,
+                "Toda terça, manicure com preço promocional para quem " +
+                "agendar pelo aplicativo.",
+                DayOfWeek.Tuesday, "09:00", "18:00");
+            yield return (position % 2) switch
+            {
+                0 => Weekly("Quinta do design de sobrancelhas",
+                    PlaceEventCategory.Promotion,
+                    "Design de sobrancelhas com desconto às quintas, com horário marcado.",
+                    DayOfWeek.Thursday, "09:00", "19:00"),
+                _ => Weekly("Sábado da hidratação", PlaceEventCategory.Promotion,
+                    "Hidratação capilar com preço especial aos sábados pela manhã.",
+                    DayOfWeek.Saturday, "09:00", "13:00"),
+            };
+            yield return OneOff("Dia de beleza completo",
+                PlaceEventCategory.Other,
+                "Pacote especial com cabelo, unhas e sobrancelhas no mesmo " +
+                "atendimento, com vagas limitadas.",
+                oneOffDate, "09:00", "17:00");
             yield break;
         }
 
@@ -814,6 +916,9 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
                     // noite de sexta/sábado (aqui, sábado/domingo).
                     PlaceType.BeachKiosk => weekend ? 2.2 : 1.0,
                     PlaceType.Bar => weekend ? 2.0 : 0.85,
+                    PlaceType.Pizzeria => weekend ? 1.8 : 1.0,
+                    PlaceType.Cafe => weekend ? 1.3 : 1.1,
+                    PlaceType.BeautyStudio => weekend ? 1.2 : 1.0,
                     _ => weekend
                         ? beachNeighborhoods.Contains(spec.Neighborhood) ? 1.9
                             : spec.Neighborhood == "Centro" ? 0.35 : 0.9
@@ -845,7 +950,8 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
                     shares, date, saoPaulo, random);
                 AddEvents(events, lot.Id, spec.Type, ParkingLotEventType.FavoriteClick,
                     favorites, date, saoPaulo, random);
-                // Cardápio aberto: só quiosque/bar tem cardápio; parte de
+                // Cardápio/serviços aberto: só quem não é estacionamento
+                // tem; parte de
                 // quem abriu o detalhe também olha o cardápio.
                 if (spec.Type != PlaceType.Parking)
                 {
@@ -874,11 +980,15 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
         TimeZoneInfo saoPaulo, Random random)
     {
         // Janela do dia em que cada tipo recebe movimento: estacionamento
-        // em horário comercial/de praia, quiosque de dia, bar à noite.
+        // em horário comercial/de praia, quiosque de dia, bar e pizzaria
+        // à noite, café de manhã/tarde, estúdio em horário comercial.
         var (firstHour, hourSpan) = placeType switch
         {
             PlaceType.BeachKiosk => (8, 12),
             PlaceType.Bar => (15, 9),
+            PlaceType.Pizzeria => (17, 7),
+            PlaceType.Cafe => (7, 12),
+            PlaceType.BeautyStudio => (9, 10),
             _ => (7, 16),
         };
         for (var i = 0; i < count; i++)
@@ -988,6 +1098,18 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
             (PlaceType.Bar, 4) => BarFourStarComments,
             (PlaceType.Bar, 3) => BarThreeStarComments,
             (PlaceType.Bar, _) => BarLowStarComments,
+            (PlaceType.Pizzeria, 5) => PizzeriaFiveStarComments,
+            (PlaceType.Pizzeria, 4) => PizzeriaFourStarComments,
+            (PlaceType.Pizzeria, 3) => PizzeriaThreeStarComments,
+            (PlaceType.Pizzeria, _) => PizzeriaLowStarComments,
+            (PlaceType.Cafe, 5) => CafeFiveStarComments,
+            (PlaceType.Cafe, 4) => CafeFourStarComments,
+            (PlaceType.Cafe, 3) => CafeThreeStarComments,
+            (PlaceType.Cafe, _) => CafeLowStarComments,
+            (PlaceType.BeautyStudio, 5) => BeautyFiveStarComments,
+            (PlaceType.BeautyStudio, 4) => BeautyFourStarComments,
+            (PlaceType.BeautyStudio, 3) => BeautyThreeStarComments,
+            (PlaceType.BeautyStudio, _) => BeautyLowStarComments,
             (_, 5) => FiveStarComments,
             (_, 4) => FourStarComments,
             (_, 3) => ThreeStarComments,
@@ -1128,6 +1250,88 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
         "Preço de bar badalado com atendimento bem abaixo do esperado.",
     ];
 
+
+    private static readonly string[] PizzeriaFiveStarComments =
+    [
+        "Massa leve, borda crocante e forno a lenha de verdade. Melhor pizza do bairro.",
+        "Rodízio farto e atendimento rápido, pizza chegando quentinha sem parar.",
+        "Delivery chegou antes do prazo e a pizza veio perfeita. Virou a oficial de casa.",
+        "Ambiente gostoso para ir com a família e preço justo pelo tamanho da pizza.",
+    ];
+
+    private static readonly string[] PizzeriaFourStarComments =
+    [
+        "Pizza muito boa, só no sábado o delivery demora um pouco mais.",
+        "Massa saborosa e recheio caprichado. Achei a borda recheada um pouco cara.",
+        "Rodízio vale a pena, principalmente durante a semana.",
+    ];
+
+    private static readonly string[] PizzeriaThreeStarComments =
+    [
+        "Cumpre o básico, mas a pizza chegou morna no delivery.",
+        "Preço ok, porém o salão fica bem cheio e barulhento no fim de semana.",
+    ];
+
+    private static readonly string[] PizzeriaLowStarComments =
+    [
+        "Esperamos quase uma hora pela pizza com o salão nem tão cheio.",
+        "Massa borrachuda e pouco recheio pelo preço cobrado.",
+    ];
+
+    private static readonly string[] CafeFiveStarComments =
+    [
+        "Café especial muito bem tirado e lugar perfeito para trabalhar com o notebook.",
+        "Atendimento atencioso, wifi rápido e bolo de cenoura maravilhoso.",
+        "Virou meu escritório fora de casa: tomadas, silêncio e café ótimo.",
+        "Pet friendly de verdade, trouxeram água para meu cachorro sem eu pedir.",
+    ];
+
+    private static readonly string[] CafeFourStarComments =
+    [
+        "Café muito bom, só enche no horário do brunch de sábado.",
+        "Ambiente agradável e preço justo. Faltou uma opção de leite vegetal.",
+        "Ótimo para trabalhar, mas as mesas perto da tomada são disputadas.",
+    ];
+
+    private static readonly string[] CafeThreeStarComments =
+    [
+        "Café ok, mas o wifi caiu duas vezes enquanto eu trabalhava.",
+        "Lugar bonito, porém o atendimento é lento no pico da manhã.",
+    ];
+
+    private static readonly string[] CafeLowStarComments =
+    [
+        "Café morno e pão de queijo duro. Esperava mais pelo preço.",
+        "Barulho alto demais para quem quer trabalhar ou conversar.",
+    ];
+
+    private static readonly string[] BeautyFiveStarComments =
+    [
+        "Atendimento pontual, agendamento online fácil e resultado impecável.",
+        "Melhor manicure que já fiz: capricho, higiene e preço justo.",
+        "Equipe atenciosa do começo ao fim. Saí me sentindo outra pessoa.",
+        "Estacionamento no local facilita demais. Virou meu estúdio oficial.",
+    ];
+
+    private static readonly string[] BeautyFourStarComments =
+    [
+        "Serviço muito bom, só os horários de sábado esgotam rápido.",
+        "Gostei bastante do corte. Achei a hidratação um pouco cara.",
+        "Atendimento cordial e ambiente limpo. Voltarei com certeza.",
+    ];
+
+    private static readonly string[] BeautyThreeStarComments =
+    [
+        "Resultado ok, mas atrasaram meu horário em quase meia hora.",
+        "Preço justo, porém o espaço de espera é bem pequeno.",
+    ];
+
+    private static readonly string[] BeautyLowStarComments =
+    [
+        "Agendei online e ao chegar disseram que não havia horário.",
+        "Esmalte descascou no dia seguinte. Decepcionante.",
+    ];
+
     private static readonly string[] OwnerResponsesToPraise =
     [
         "Obrigado pela avaliação! Esperamos você de volta em breve.",
@@ -1181,12 +1385,12 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
     private static Func<Guid, List<OpeningHour>> Open24Hours() =>
         lotId => Enum.GetValues<DayOfWeek>().Select(day => AllDay(lotId, day)).ToList();
 
-    // ----- Os 24 exemplos (nomes, números e vagas fictícios) -----
+    // ----- Os 30 exemplos (nomes, números e vagas fictícios) -----
     // Os 12 estacionamentos vêm primeiro, na mesma ordem de sempre: o
     // índice alimenta as sementes determinísticas de métricas/avaliações,
     // então lote antigo regenerado do zero gera o mesmo histórico. Os
-    // quiosques (orla/bairros de praia) e bares (bairros variados) entram
-    // depois. Descrição/etiquetas dos estacionamentos só nascem em seed
+    // quiosques (orla/bairros de praia), bares, pizzarias, cafés e
+    // estúdios de beleza entram depois, nessa ordem. Descrição/etiquetas dos estacionamentos só nascem em seed
     // novo — lote antigo já existente não é alterado.
 
     private record DemoLot(
@@ -1399,5 +1603,59 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
             "Varanda agradável na Aparecida, com drinks autorais, tábua de frios e almoço de fim de semana.",
             4, LiveStatus.Moderate,
             ["drinks autorais", "varanda", "tábua de frios"], 4.8),
+
+        // ----- Pizzarias -----
+        new(PlaceType.Pizzeria,
+            "Pizzaria Forno Alto Exemplo", "Rua Galeão Carvalhal, 310 - Gonzaga, Santos/SP", "Gonzaga",
+            -23.9660, -46.3290, 0m, 0m, null, null, 0, 0,
+            Commercial("18:00", "23:00", ("18:00", "00:00"), ("18:00", "23:00")),
+            Amenities.Delivery | Amenities.AllYouCanEat | Amenities.WoodFiredOven | Amenities.Wifi | Amenities.OutdoorArea | Amenities.KidsArea | Amenities.Accessible | Amenities.Pix | Amenities.CreditCard,
+            "Pizzaria de forno a lenha no Gonzaga, com rodízio de terça a quinta, salão para a família e delivery no bairro.",
+            2, LiveStatus.Busy,
+            ["forno a lenha", "rodízio", "delivery"], 4.6),
+        new(PlaceType.Pizzeria,
+            "Pizzaria Bairro & Massa Exemplo", "Av. Pedro Lessa, 640 - Aparecida, Santos/SP", "Aparecida",
+            -23.9780, -46.3135, 0m, 0m, null, null, 0, 0,
+            EveryDay("17:30", "23:30"),
+            Amenities.Delivery | Amenities.Wifi | Amenities.PetFriendly | Amenities.Pix | Amenities.CreditCard,
+            "Pizzaria de bairro na Aparecida, massa fina e delivery rápido para a região, com mesas pet friendly na calçada.",
+            1, LiveStatus.Quiet,
+            ["delivery rápido", "massa fina", "pet friendly"], 4.2),
+
+        // ----- Cafés -----
+        new(PlaceType.Cafe,
+            "Café Maré Serena Exemplo", "Av. Epitácio Pessoa, 480 - Boqueirão, Santos/SP", "Boqueirão",
+            -23.9740, -46.3235, 0m, 0m, null, null, 0, 0,
+            Commercial("07:30", "19:00", ("08:00", "18:00"), ("08:00", "13:00")),
+            Amenities.Wifi | Amenities.RemoteWork | Amenities.PetFriendly | Amenities.OutdoorArea | Amenities.Accessible | Amenities.Pix | Amenities.CreditCard,
+            "Café especial no Boqueirão com mesas para trabalho remoto, wifi rápido, área externa e espaço pet friendly.",
+            2, LiveStatus.Moderate,
+            ["café especial", "trabalho remoto", "pet friendly"], 4.7),
+        new(PlaceType.Cafe,
+            "Café Esquina do Centro Exemplo", "Rua XV de Novembro, 180 - Centro, Santos/SP", "Centro",
+            -23.9358, -46.3295, 0m, 0m, null, null, 0, 0,
+            Commercial("07:00", "18:30", ("08:00", "14:00")),
+            Amenities.Wifi | Amenities.RemoteWork | Amenities.Pix | Amenities.CreditCard,
+            "Café de esquina no Centro histórico: coado na hora, pão de queijo e mesas com tomada para uma pausa de trabalho.",
+            1, LiveStatus.Quiet,
+            ["café coado", "pão de queijo", "trabalho remoto"], 4.3),
+
+        // ----- Estúdios de beleza -----
+        new(PlaceType.BeautyStudio,
+            "Estúdio Beleza Serena Exemplo", "Av. Ana Costa, 620 - Gonzaga, Santos/SP", "Gonzaga",
+            -23.9650, -46.3320, 0m, 0m, null, null, 0, 0,
+            Commercial("09:00", "19:00", ("09:00", "17:00")),
+            Amenities.OnlineBooking | Amenities.OnSiteParking | Amenities.Accessible | Amenities.Wifi | Amenities.Pix | Amenities.CreditCard,
+            "Estúdio de beleza no Gonzaga com cabelo, unhas e sobrancelhas, agendamento online e estacionamento no local.",
+            3, LiveStatus.Moderate,
+            ["cabelo", "manicure", "agendamento online"], 4.8),
+        new(PlaceType.BeautyStudio,
+            "Estúdio Unha & Brilho Exemplo", "Av. Senador Feijó, 340 - Vila Mathias, Santos/SP", "Vila Mathias",
+            -23.9535, -46.3340, 0m, 0m, null, null, 0, 0,
+            Commercial("09:00", "18:30", ("09:00", "16:00")),
+            Amenities.OnlineBooking | Amenities.Accessible | Amenities.Pix | Amenities.CreditCard,
+            "Estúdio especializado em unhas e sobrancelhas na Vila Mathias, com agendamento online e atendimento pontual.",
+            2, LiveStatus.Unknown,
+            ["manicure", "pedicure", "sobrancelha"], 4.4),
     ];
 }
