@@ -109,8 +109,17 @@ public class User
     /// </summary>
     public bool NotifyReservations { get; private set; } = true;
 
+    /// <summary>
+    /// Avisos de administração (solicitação de dono nova e local
+    /// aguardando aprovação). Só gera para conta administradora
+    /// (Admin:Emails no servidor); nas demais contas a preferência
+    /// existe mas nunca dispara aviso.
+    /// </summary>
+    public bool NotifyAdmin { get; private set; } = true;
+
     public void SetNotificationPreferences(bool coupons, bool movement,
-        bool decisions, bool events, bool points, bool reservations)
+        bool decisions, bool events, bool points, bool reservations,
+        bool admin)
     {
         NotifyCoupons = coupons;
         NotifyMovement = movement;
@@ -118,6 +127,7 @@ public class User
         NotifyEvents = events;
         NotifyPoints = points;
         NotifyReservations = reservations;
+        NotifyAdmin = admin;
     }
 
     // ----- pontos de fidelidade -----

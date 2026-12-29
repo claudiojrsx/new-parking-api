@@ -15,6 +15,7 @@ public class AuthService(
     IEmailSender emailSender,
     AppOptions appOptions,
     AdminOptions adminOptions,
+    NotificationService notificationService,
     TimeProvider timeProvider)
 {
     /// <summary>Validade do link de redefinição.</summary>
@@ -73,6 +74,13 @@ public class AuthService(
                 timeProvider.GetUtcNow().UtcDateTime);
         await users.AddAsync(user, cancellationToken);
         await users.SaveChangesAsync(cancellationToken);
+
+        // Central de alertas: solicitação de dono nova avisa a
+        // administração na hora (depois do commit do cadastro; aviso
+        // nunca desfaz a conta criada). Visitante não gera nada.
+        if (wantsOwner)
+            await notificationService.NotifyAdminsOwnerRequestAsync(
+                user, cancellationToken);
 
         return BuildResponse(user);
     }

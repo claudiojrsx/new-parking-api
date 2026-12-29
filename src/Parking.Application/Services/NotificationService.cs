@@ -40,6 +40,14 @@ namespace Parking.Application.Services;
 /// - ownerRequestApproved/Rejected, placeApproved/Rejected/Suspended
 ///   (decisions): decisões da administração para o solicitante/dono,
 ///   com o motivo quando houver (os e-mails existentes continuam).
+/// - adminOwnerRequest / adminPlacePending (admin): solicitação de
+///   dono nova (cadastro como dono, visitante pedindo ou reenviando
+///   após recusa) e local novo/reenvio aguardando aprovação → cada
+///   conta administradora (Admin:Emails), exceto o autor da ação.
+///   Dedupe pelo carimbo do envio (OwnerRequestedAtUtc /
+///   SubmittedAtUtc): o mesmo evento não duplica e reenvio novo —
+///   carimbo novo — gera aviso novo. Links /admin?aba=owners e
+///   /admin?aba=queue.
 ///
 /// Preferência desligada da categoria NÃO gera aviso novo. Anti-spam de
 /// movimento: no máximo 1 aviso do mesmo tipo por conta+local a cada
@@ -61,6 +69,7 @@ public class NotificationService(
     IUserRepository users,
     IRealtimeNotifier realtime,
     PushDeliveryService pushDelivery,
+    AdminOptions adminOptions,
     TimeProvider timeProvider)
 {
     public const int DefaultTake = 50;
@@ -93,6 +102,8 @@ public class NotificationService(
     public const string TypeReservationRejected = "reservationRejected";
     public const string TypeReservationCancelledByOwner =
         "reservationCancelledByOwner";
+    public const string TypeAdminOwnerRequest = "adminOwnerRequest";
+    public const string TypeAdminPlacePending = "adminPlacePending";
 
     public const string CategoryCoupons = "coupons";
     public const string CategoryMovement = "movement";
@@ -100,6 +111,7 @@ public class NotificationService(
     public const string CategoryEvents = "events";
     public const string CategoryPoints = "points";
     public const string CategoryReservations = "reservations";
+    public const string CategoryAdmin = "admin";
 
     // ----- central (endpoints /me/notifications*) -----
 
@@ -170,21 +182,23 @@ public class NotificationService(
                 "Informe as três preferências (coupons, movement e decisions), " +
                 "true para receber ou false para não receber avisos da categoria.");
         var user = await GetUserOrThrowAsync(userId, cancellationToken);
-        // events, points e reservations são categorias novas:
+        // events, points, reservations e admin são categorias novas:
         // omitido/null preserva o valor atual (cliente antigo não
         // desliga nem religa sem querer).
         user.SetNotificationPreferences(
             request.Coupons.Value, request.Movement.Value, request.Decisions.Value,
             request.Events ?? user.NotifyEvents,
             request.Points ?? user.NotifyPoints,
-            request.Reservations ?? user.NotifyReservations);
+            request.Reservations ?? user.NotifyReservations,
+            request.Admin ?? user.NotifyAdmin);
         await users.SaveChangesAsync(cancellationToken);
         return ToPreferences(user);
     }
 
     public static NotificationPreferencesResponse ToPreferences(User user) => new(
         user.NotifyCoupons, user.NotifyMovement, user.NotifyDecisions,
-        user.NotifyEvents, user.NotifyPoints, user.NotifyReservations);
+        user.NotifyEvents, user.NotifyPoints, user.NotifyReservations,
+        user.NotifyAdmin);
 
     // ----- geração: cupons -----
 
@@ -525,6 +539,130 @@ public class NotificationService(
             "/meus-locais", lot.Id, dedupeKey: null, NowUtc())],
             cancellationToken);
     }
+
+    // ----- geração: avisos para a administração -----
+
+    /// <summary>
+    /// Solicitação de dono que acabou de nascer (cadastro como dono,
+    /// visitante pedindo ou reenviando após recusa — quem chama já
+    /// gravou a solicitação): avisa cada conta administradora
+    /// (Admin:Emails), exceto o próprio solicitante se ele for admin
+    /// (outro admin recebe), nunca não-admin, nunca conta bloqueada
+    /// nem com a preferência admin desligada. Dedupe pelo carimbo do
+    /// envio: gerar de novo para o mesmo envio não duplica; reenvio
+    /// após recusa carimba de novo e gera aviso novo. Como todo aviso,
+    /// sai pelo SaveAndPushAsync (central + SignalR + Web Push, sem
+    /// código extra por tipo/categoria).
+    /// </summary>
+    public async Task NotifyAdminsOwnerRequestAsync(User requester,
+        CancellationToken cancellationToken = default)
+    {
+        if (requester.OwnerAccessStatus != OwnerAccessStatus.Pending
+            || requester.OwnerRequestedAtUtc is not { } requestedAtUtc)
+            return;
+        var establishment = requester.OwnerRequestEstablishmentName;
+        var typeLabel = requester.OwnerRequestPlaceType is { } placeType
+            ? PlaceTypeLabel(placeType)
+            : null;
+        var city = requester.OwnerRequestCity;
+        var detail = string.Join(", ",
+            new[] { typeLabel, city }.Where(part => !string.IsNullOrWhiteSpace(part)));
+        var title = establishment is null
+            ? "Nova solicitação de dono"
+            : $"Nova solicitação de dono: {establishment}";
+        var body = establishment is null
+            ? $"{requester.Name} solicitou acesso de dono na Maré. " +
+              "Aprove ou recuse na Administração."
+            : $"{requester.Name} solicitou acesso de dono para " +
+              $"{establishment}" +
+              (detail.Length > 0 ? $" ({detail})" : string.Empty) +
+              ". Aprove ou recuse na Administração.";
+        await NotifyAdminsAsync(requester.Id, TypeAdminOwnerRequest,
+            title, body, "/admin?aba=owners", placeId: null,
+            $"adminOwnerRequest:{requester.Id}:{requestedAtUtc.Ticks}",
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// Local que acabou de entrar na fila de aprovação (cadastro novo
+    /// nasce pending; local recusado reenviado volta a pending — quem
+    /// chama já gravou): avisa cada conta administradora, exceto o
+    /// dono se ele for admin (outro admin recebe), nunca não-admin,
+    /// nunca conta bloqueada nem com a preferência admin desligada.
+    /// Dedupe pelo carimbo do envio (SubmittedAtUtc): o mesmo envio
+    /// não duplica; reenvio novo gera aviso novo.
+    /// <paramref name="resubmitted"/> só troca o texto (novo ×
+    /// reenviado).
+    /// </summary>
+    public async Task NotifyAdminsPlacePendingAsync(ParkingLot lot,
+        bool resubmitted, CancellationToken cancellationToken = default)
+    {
+        if (lot.ApprovalStatus != PlaceApprovalStatus.Pending)
+            return;
+        var owner = lot.Owner
+            ?? await users.GetByIdAsync(lot.OwnerId, cancellationToken);
+        var byOwner = owner is null ? string.Empty : $" por {owner.Name}";
+        var title = resubmitted
+            ? $"Local reenviado para aprovação: {lot.Name}"
+            : $"Novo local aguardando aprovação: {lot.Name}";
+        var body = resubmitted
+            ? $"{lot.Name} ({PlaceTypeLabel(lot.Type)}) foi ajustado{byOwner} " +
+              "e reenviado para análise. Aprove ou recuse na Administração."
+            : $"{lot.Name} ({PlaceTypeLabel(lot.Type)}) foi cadastrado{byOwner} " +
+              "e aguarda aprovação. Aprove ou recuse na Administração.";
+        // Local antigo sem carimbo de envio: o Id sozinho dedupa o
+        // cadastro; reenvio sempre carimba (SubmitForReview).
+        var submittedTicks = lot.SubmittedAtUtc?.Ticks ?? 0;
+        await NotifyAdminsAsync(lot.OwnerId, TypeAdminPlacePending,
+            title, body, "/admin?aba=queue", lot.Id,
+            $"adminPlacePending:{lot.Id}:{submittedTicks}",
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// Núcleo dos avisos admin: resolve os destinatários (contas com
+    /// e-mail em Admin:Emails, preferência admin ligada, não
+    /// bloqueadas, sem o autor e ainda sem este dedupe) e grava a
+    /// leva pelo ponto único SaveAndPushAsync — SignalR e Web Push
+    /// disparam a partir do aviso gravado, sem filtro por tipo.
+    /// </summary>
+    private async Task NotifyAdminsAsync(Guid authorId, string type,
+        string title, string body, string linkUrl, Guid? placeId,
+        string dedupeKey, CancellationToken cancellationToken)
+    {
+        // E-mail gravado é sempre minúsculo (User.Create); a lista do
+        // servidor pode vir com caixa/espaços — normaliza para casar
+        // também no PostgreSQL (comparação sensível à caixa).
+        var adminEmails = adminOptions.Emails
+            .Select(email => email?.Trim().ToLowerInvariant())
+            .Where(email => !string.IsNullOrEmpty(email))
+            .Select(email => email!)
+            .Distinct()
+            .ToList();
+        if (adminEmails.Count == 0)
+            return;
+        var recipientIds = await notifications.ListAdminRecipientIdsAsync(
+            adminEmails, authorId, dedupeKey, cancellationToken);
+        if (recipientIds.Count == 0)
+            return;
+        var now = NowUtc();
+        await SaveAndPushAsync(recipientIds.Select(userId => UserNotification.Create(
+            userId, type, CategoryAdmin, title, body, linkUrl, placeId,
+            dedupeKey, now)).ToList(),
+            cancellationToken);
+    }
+
+    /// <summary>Nome do tipo em português, para o texto dos avisos admin.</summary>
+    private static string PlaceTypeLabel(PlaceType type) => type switch
+    {
+        PlaceType.BeachKiosk => "quiosque de praia",
+        PlaceType.Bar => "bar",
+        PlaceType.Pizzeria => "pizzaria",
+        PlaceType.Cafe => "café",
+        PlaceType.BeautyStudio => "estúdio de beleza",
+        PlaceType.IceCreamShop => "sorveteria",
+        _ => "estacionamento",
+    };
 
     private static string ReasonSuffix(string? reason) =>
         string.IsNullOrWhiteSpace(reason) ? string.Empty : $" Motivo: {reason.Trim()}";

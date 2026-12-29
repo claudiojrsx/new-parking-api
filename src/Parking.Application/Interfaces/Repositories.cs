@@ -528,6 +528,20 @@ public interface INotificationRepository
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Contas administradoras que podem receber aviso da categoria
+    /// admin: e-mail na lista <paramref name="adminEmails"/> (já
+    /// normalizados em minúsculas por quem chama — o e-mail gravado é
+    /// sempre minúsculo), preferência de administração ligada, não
+    /// bloqueadas, diferentes do autor da ação
+    /// (<paramref name="excludeUserId"/>: admin não se autonotifica) e
+    /// ainda sem aviso com esta <paramref name="dedupeKey"/> (o mesmo
+    /// evento não duplica; reenvio novo tem chave nova).
+    /// </summary>
+    Task<IReadOnlyList<Guid>> ListAdminRecipientIdsAsync(
+        IReadOnlyCollection<string> adminEmails, Guid excludeUserId,
+        string dedupeKey, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Cupons pegos pela conta, não resgatados, cuja campanha vence em
     /// (now, <paramref name="untilUtc"/>] — candidatos da geração
     /// preguiçosa do couponExpiring (o dedupe por claim é conferido com

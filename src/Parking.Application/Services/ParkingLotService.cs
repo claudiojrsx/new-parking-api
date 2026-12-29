@@ -80,6 +80,14 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
         await parkingLots.AddAsync(parkingLot, cancellationToken);
         await parkingLots.SaveChangesAsync(cancellationToken);
 
+        // Central de alertas: local novo nasce aguardando aprovação —
+        // avisa a administração na hora (depois do commit; se o dono
+        // for admin, ele não se autonotifica). O seed não passa por
+        // aqui (grava direto no DbContext já aprovado), então não
+        // gera spam de avisos admin.
+        await notificationService.NotifyAdminsPlacePendingAsync(
+            parkingLot, resubmitted: false, cancellationToken);
+
         return ToResponse(parkingLot, aggregate: null, menuItemCount: 0, cameras: [],
             couponCount: 0, eventCount: 0, pendingReservationsCount: 0);
     }
@@ -239,6 +247,11 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
         var parkingLot = await GetOwnedOrThrowAsync(ownerId, id, cancellationToken);
         parkingLot.SubmitForReview(timeProvider.GetUtcNow().UtcDateTime);
         await parkingLots.SaveChangesAsync(cancellationToken);
+        // Central de alertas: reenvio volta para a fila — avisa a
+        // administração de novo (carimbo novo, aviso novo), depois
+        // do commit.
+        await notificationService.NotifyAdminsPlacePendingAsync(
+            parkingLot, resubmitted: true, cancellationToken);
         return await OwnerResponseAsync(parkingLot, cancellationToken);
     }
 

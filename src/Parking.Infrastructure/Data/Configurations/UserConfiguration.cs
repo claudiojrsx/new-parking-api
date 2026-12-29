@@ -83,6 +83,7 @@ public class UserConfiguration : IEntityTypeConfiguration<User>
         builder.Property(u => u.NotifyEvents).HasDefaultValue(true).IsRequired();
         builder.Property(u => u.NotifyPoints).HasDefaultValue(true).IsRequired();
         builder.Property(u => u.NotifyReservations).HasDefaultValue(true).IsRequired();
+        builder.Property(u => u.NotifyAdmin).HasDefaultValue(true).IsRequired();
 
         // Saldo materializado de pontos de fidelidade (earn − spend do
         // livro-razão); contas existentes nascem zeradas pelo default.

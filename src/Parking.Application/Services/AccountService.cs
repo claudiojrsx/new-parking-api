@@ -31,6 +31,7 @@ public class AccountService(
     ReservationService reservationService,
     IPushSubscriptionRepository pushSubscriptions,
     AdminOptions adminOptions,
+    NotificationService notificationService,
     TimeProvider timeProvider)
 {
     /// <summary>Máximo de ids por chamada do merge de favoritos.</summary>
@@ -236,6 +237,10 @@ public class AccountService(
             ownerRequest.PlaceType, ownerRequest.City, ownerRequest.Phone,
             NowUtc());
         await users.SaveChangesAsync(cancellationToken);
+        // Central de alertas: pedido novo (ou reenvio após recusa)
+        // avisa a administração na hora, depois do commit.
+        await notificationService.NotifyAdminsOwnerRequestAsync(
+            user, cancellationToken);
         return await ToProfileAsync(user, cancellationToken);
     }
 

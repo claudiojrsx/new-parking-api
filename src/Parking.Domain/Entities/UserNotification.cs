@@ -14,11 +14,13 @@ namespace Parking.Domain.Entities;
 /// "spotsAvailable", "ownerRequestApproved", "ownerRequestRejected",
 /// "placeApproved", "placeRejected", "placeSuspended", "placeEventNew",
 /// "pointsEarned", "reservationNew", "reservationCancelledByVisitor",
-/// "reservationConfirmed", "reservationRejected" ou
-/// "reservationCancelledByOwner"; category em
-/// "coupons", "movement", "decisions", "events", "points" ou
-/// "reservations" (é a categoria que a preferência
-/// da conta liga/desliga).
+/// "reservationConfirmed", "reservationRejected",
+/// "reservationCancelledByOwner", "adminOwnerRequest" ou
+/// "adminPlacePending"; category em
+/// "coupons", "movement", "decisions", "events", "points",
+/// "reservations" ou "admin" (é a categoria que a preferência
+/// da conta liga/desliga; "admin" só nasce para conta
+/// administradora, Admin:Emails no servidor).
 ///
 /// <see cref="DedupeKey"/> é a chave de idempotência dos avisos que só
 /// podem existir uma vez por conta (cupom novo por campanha, cupom
@@ -53,7 +55,7 @@ public class UserNotification
     /// <summary>Código do tipo do aviso (ver resumo da classe).</summary>
     public string Type { get; private set; } = string.Empty;
 
-    /// <summary>"coupons", "movement", "decisions", "events", "points" ou "reservations" — casa com a preferência da conta.</summary>
+    /// <summary>"coupons", "movement", "decisions", "events", "points", "reservations" ou "admin" — casa com a preferência da conta.</summary>
     public string Category { get; private set; } = string.Empty;
 
     public string Title { get; private set; } = string.Empty;

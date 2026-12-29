@@ -37,15 +37,21 @@ public record NotificationPreferencesResponse(
     /// <summary>Pontos de fidelidade ganhos (pointsEarned).</summary>
     bool Points = true,
     /// <summary>Reservas: pedido/cancelamento (dono) e decisão (visitante).</summary>
-    bool Reservations = true);
+    bool Reservations = true,
+    /// <summary>
+    /// Administração: solicitação de dono nova e local aguardando
+    /// aprovação (adminOwnerRequest/adminPlacePending). Só dispara
+    /// para conta administradora (Admin:Emails).
+    /// </summary>
+    bool Admin = true);
 
 /// <summary>
 /// PUT de preferências: coupons, movement e decisions são obrigatórios
 /// (null/ausente é 400, para o front nunca desligar uma categoria sem
-/// querer ao mandar payload parcial). events, points e reservations são
-/// as exceções de compatibilidade (categorias novas): omitido/null
-/// PRESERVA o valor atual, para cliente antigo que ainda não conhece o
-/// campo não desligar nem religar a categoria sem querer.
+/// querer ao mandar payload parcial). events, points, reservations e
+/// admin são as exceções de compatibilidade (categorias novas):
+/// omitido/null PRESERVA o valor atual, para cliente antigo que ainda
+/// não conhece o campo não desligar nem religar a categoria sem querer.
 /// </summary>
 public record UpdateNotificationPreferencesRequest(
     bool? Coupons,
@@ -53,4 +59,5 @@ public record UpdateNotificationPreferencesRequest(
     bool? Decisions,
     bool? Events = null,
     bool? Points = null,
-    bool? Reservations = null);
+    bool? Reservations = null,
+    bool? Admin = null);

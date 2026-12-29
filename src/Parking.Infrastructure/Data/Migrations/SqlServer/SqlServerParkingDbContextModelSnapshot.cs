@@ -872,6 +872,11 @@ namespace Parking.Infrastructure.Data.Migrations.SqlServer
                         .HasMaxLength(120)
                         .HasColumnType("nvarchar(120)");
 
+                    b.Property<bool>("NotifyAdmin")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(true);
+
                     b.Property<bool>("NotifyCoupons")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("bit")

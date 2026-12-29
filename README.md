@@ -1750,6 +1750,8 @@ Isolamento total por conta: aviso de outro usuário é **404**, sem token
 | `placeSuspended` | `decisions` | Administração suspende um local (motivo quando houver) → dono do local | `/meus-locais` |
 | `placeEventNew` | `events` | Dono cria evento **ativo** ou reativa evento pausado em local **aprovado** → quem favoritou o local, exceto o dono | `/local/{id}` |
 | `pointsEarned` | `points` | Cupom vinculado à conta validado pelo dono rendeu **+10 pontos** → a conta dona do cupom, exceto dono do local e conta bloqueada (dedupe por claim) | `/meus-pontos` |
+| `adminOwnerRequest` | `admin` | Solicitação de dono nova (cadastro como dono, visitante pedindo ou reenviando após recusa) → cada conta administradora (`Admin:Emails`), exceto o autor | `/admin?aba=owners` |
+| `adminPlacePending` | `admin` | Local novo aguardando aprovação ou local recusado reenviado → cada conta administradora, exceto o autor | `/admin?aba=queue` |
 
 Título/corpo vêm prontos em português claro do servidor (citando local,
 cupom e evento quando é o caso — o `placeEventNew` diz quando: "toda
@@ -1758,11 +1760,11 @@ sexta às 18:00" ou "no dia 31/12/2026 às 22:00"; o vencimento do `couponExpiri
 continuam** exatamente como antes — a central é um canal a mais.
 
 **Preferências** — `GET/PUT /me/notification-preferences` com
-`{ coupons, movement, decisions, events, points, reservations }` (todas
-nascem `true`; o PUT exige `coupons`/`movement`/`decisions`, payload
-parcial é 400; `events`, `points` e `reservations` são as categorias
-novas e omitido/`null` **preserva** o valor atual, para cliente antigo
-não desligar nem religar sem querer). **Categoria desligada não gera
+`{ coupons, movement, decisions, events, points, reservations, admin }`
+(todas nascem `true`; o PUT exige `coupons`/`movement`/`decisions`,
+payload parcial é 400; `events`, `points`, `reservations` e `admin`
+são as categorias novas e omitido/`null` **preserva** o valor atual,
+para cliente antigo não desligar nem religar sem querer). **Categoria desligada não gera
 aviso novo**; avisos já gerados continuam na central até a retenção
 limpar. As preferências também vão na exportação (`GET /me/export`,
 campo `notificationPreferences`); excluir a conta apaga os avisos em
@@ -2686,3 +2688,87 @@ do dono com as comodidades do tipo, aprove e confira detalhe, cardápio,
 cupom e reserva de mesa; 5) `GET /public/parking-lots/{id}/night-plan`
 na sorveteria devolve os estacionamentos perto, e `/weather` nela é
 404; 6) editar trocando o `type` é 400.
+
+## Avisos ao administrador (29/12/2026)
+
+A administração agora é **notificada na hora** quando algo entra na
+fila dela, pela mesma central de avisos (sino + SignalR + Web Push,
+sem canal novo): solicitação de dono nova e local aguardando
+aprovação não dependem mais de abrir o painel `/admin` para serem
+vistos.
+
+**Tipos novos** (categoria nova `admin`):
+
+- `adminOwnerRequest` — nasce quando uma solicitação de acesso de
+  dono é criada: cadastro como dono (`POST /auth/register` com
+  `accountType: "owner"`), visitante pedindo depois
+  (`POST /me/owner-request`) e reenvio após recusa (mesma rota).
+  Título/corpo citam solicitante, estabelecimento, tipo e cidade
+  ("Nova solicitação de dono: Bar da Maria" / "Maria Dona solicitou
+  acesso de dono para Bar da Maria (bar, Santos)…"). `linkUrl`:
+  `/admin?aba=owners`; `placeId` nulo.
+- `adminPlacePending` — nasce quando um local entra na fila de
+  aprovação: cadastro novo (`POST /parking-lots`, nasce `pending`) e
+  reenvio de local recusado (`POST /parking-lots/{id}/submit-review`,
+  texto "Local reenviado para aprovação: …"). Título/corpo citam nome
+  e tipo do local e o dono. `linkUrl`: `/admin?aba=queue`;
+  `placeId` é o local.
+
+**Quem recebe** — cada conta cujo e-mail está em `Admin:Emails`
+(servidor; caixa/espaços da lista são ignorados), com a preferência
+`admin` ligada e não bloqueada. **O autor da ação nunca se
+autonotifica**: se um admin cadastra um local, ele não recebe e
+outro admin recebe. Não-admin nunca recebe aviso `admin`, mesmo com
+a preferência ligada (ela existe para toda conta, mas só dispara
+para admin). A geração roda **depois do commit** da operação
+principal, pelo mesmo ponto único dos outros avisos
+(`NotificationService.SaveAndPushAsync`): grava na central, empurra
+`notificationCreated` pelo SignalR e entrega por Web Push para as
+assinaturas da conta, sem filtro por tipo/categoria — falha de
+SignalR/push é best-effort (só log) e nunca desfaz cadastro, pedido
+ou local criado.
+
+**Dedupe** — chave por conta+evento com o carimbo do envio
+(`adminOwnerRequest:{userId}:{OwnerRequestedAtUtc}` /
+`adminPlacePending:{placeId}:{SubmittedAtUtc}`) no índice único de
+sempre: gerar de novo para o mesmo envio não duplica, e **reenvio
+novo** (solicitação após recusa, local após recusa) carimba de novo
+e gera aviso novo.
+
+**Preferência nova** — `admin` (bool, nasce `true`) em
+`GET/PUT /me/notification-preferences` e na exportação
+(`notificationPreferences.admin`). No PUT, omitido/`null`
+**preserva** o valor atual, mesmo padrão de
+`events`/`points`/`reservations` (cliente antigo não desliga sem
+querer). Desligada, não gera aviso admin novo (logo, nem SignalR
+nem push dele).
+
+**Seed** — não gera spam: o seed grava direto no banco com os
+exemplos já aprovados e a conta demo aprovada, sem passar pelos
+fluxos que geram aviso.
+
+**Migration** — sim, nos dois providers: `20261229172352_AddAdminNotifications`
+(SQL Server) e `20261229172419_AddAdminNotifications` (Postgres),
+com scripts idempotentes `database/AddAdminNotifications.sql` e
+`database/PostgresAddAdminNotifications.sql`. É só a coluna nova
+`Users.NotifyAdmin` (`bit`/`boolean`, `NOT NULL`, default `true` —
+contas existentes entram recebendo). Nenhuma variável de ambiente
+nem pacote novo. Aplique como as outras:
+`dotnet ef database update --project src\Parking.Infrastructure --startup-project src\Parking.Api --context SqlServerParkingDbContext`
+(ou o script idempotente; no Postgres/Render-Neon, troque o
+contexto/script — no combo gratuito, `Database__ApplyMigrations`
+aplica na subida, como sempre). Preserve seu
+`appsettings.Development.json`, `wwwroot/uploads` e `.gitignore` ao
+substituir a pasta.
+
+**Como testar:** 1) com seu e-mail em `Admin:Emails`, suba a API e
+aplique a migration; 2) cadastre uma conta nova como dono (outro
+e-mail) — seu sino ganha "Nova solicitação de dono: …" na hora
+(app aberto) e o push chega com o app fechado, se ativado; tocar
+leva a `/admin?aba=owners`; 3) aprove o dono, cadastre um local com
+ele — chega "Novo local aguardando aprovação: …" levando a
+`/admin?aba=queue`; 4) recuse o local e reenvie pelo dono — chega
+um aviso novo de reenvio; 5) cadastre um local com a sua própria
+conta admin — você **não** recebe aviso dele; 6) desligue a
+preferência `admin` nas suas preferências de aviso e repita o
+passo 2 com outra conta — nenhum aviso novo.

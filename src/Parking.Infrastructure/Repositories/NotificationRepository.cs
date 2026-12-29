@@ -85,6 +85,23 @@ public class NotificationRepository(ParkingDbContext db) : INotificationReposito
             .Select(user => user.Id)
             .ToListAsync(cancellationToken);
 
+    public async Task<IReadOnlyList<Guid>> ListAdminRecipientIdsAsync(
+        IReadOnlyCollection<string> adminEmails, Guid excludeUserId,
+        string dedupeKey, CancellationToken cancellationToken = default)
+    {
+        if (adminEmails.Count == 0)
+            return [];
+        return await db.Users
+            .AsNoTracking()
+            .Where(user => adminEmails.Contains(user.Email)
+                           && user.Id != excludeUserId
+                           && user.NotifyAdmin && !user.IsBlocked)
+            .Where(user => !db.UserNotifications.Any(
+                n => n.UserId == user.Id && n.DedupeKey == dedupeKey))
+            .Select(user => user.Id)
+            .ToListAsync(cancellationToken);
+    }
+
     public async Task<IReadOnlyList<CouponClaim>> ListExpiringClaimsAsync(
         Guid userId, DateTime nowUtc, DateTime untilUtc,
         CancellationToken cancellationToken = default) =>

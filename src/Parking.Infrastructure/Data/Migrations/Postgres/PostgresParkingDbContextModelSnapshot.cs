@@ -872,6 +872,11 @@ namespace Parking.Infrastructure.Data.Migrations.Postgres
                         .HasMaxLength(120)
                         .HasColumnType("character varying(120)");
 
+                    b.Property<bool>("NotifyAdmin")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true);
+
                     b.Property<bool>("NotifyCoupons")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
