@@ -43,6 +43,17 @@ public class AdminController(AdminService adminService) : ControllerBase
         CancellationToken cancellationToken) =>
         Ok(await adminService.ApproveAsync(AdminId, id, cancellationToken));
 
+    /// <summary>
+    /// "Aprovar todos" da fila de locais: aprova os pending ativos mais
+    /// antigos (teto de 200 por chamada), cada um com o aviso individual
+    /// de sempre. Responde { approvedCount, failedCount, remainingCount,
+    /// message }; fila vazia é 200 com contadores zerados.
+    /// </summary>
+    [HttpPost("places/approve-all")]
+    public async Task<ActionResult<AdminApproveAllResponse>> ApproveAllPlaces(
+        CancellationToken cancellationToken) =>
+        Ok(await adminService.ApproveAllPlacesAsync(AdminId, cancellationToken));
+
     [HttpPost("places/{id:guid}/reject")]
     public async Task<ActionResult<AdminPlaceResponse>> Reject(Guid id,
         AdminReasonRequest request, CancellationToken cancellationToken) =>
@@ -73,6 +84,19 @@ public class AdminController(AdminService adminService) : ControllerBase
         Guid userId, CancellationToken cancellationToken) =>
         Ok(await adminService.ApproveOwnerRequestAsync(
             AdminId, userId, cancellationToken));
+
+    /// <summary>
+    /// "Aprovar todos" da fila de solicitações de dono: aprova as
+    /// pending mais antigas (teto de 200 por chamada), cada uma com o
+    /// aviso individual de sempre. Responde { approvedCount,
+    /// failedCount, remainingCount, message }; fila vazia é 200 com
+    /// contadores zerados.
+    /// </summary>
+    [HttpPost("owner-requests/approve-all")]
+    public async Task<ActionResult<AdminApproveAllResponse>>
+        ApproveAllOwnerRequests(CancellationToken cancellationToken) =>
+        Ok(await adminService.ApproveAllOwnerRequestsAsync(
+            AdminId, cancellationToken));
 
     /// <summary>Recusa o acesso de dono com motivo obrigatório (só de pending).</summary>
     [HttpPost("owner-requests/{userId:guid}/reject")]

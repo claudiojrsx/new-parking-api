@@ -2772,3 +2772,32 @@ um aviso novo de reenvio; 5) cadastre um local com a sua própria
 conta admin — você **não** recebe aviso dele; 6) desligue a
 preferência `admin` nas suas preferências de aviso e repita o
 passo 2 com outra conta — nenhum aviso novo.
+
+## Aprovar todos no painel admin (29/12/2026)
+
+Aprovação em massa das duas filas, para lote grande não precisar de
+um clique por item (nem UPDATE direto no banco, que não avisa
+ninguém):
+
+- `POST /admin-api/places/approve-all` — aprova os locais `pending`
+  ativos mais antigos.
+- `POST /admin-api/owner-requests/approve-all` — aprova as
+  solicitações de dono `pending` mais antigas.
+
+Só admin (não-admin 403, anônimo 401). **Teto de 200 por chamada**;
+se a fila for maior, aprove de novo — a resposta
+`{ approvedCount, failedCount, remainingCount, message }` diz
+quantos entraram, quantos falharam (continuam na fila, com
+`LogError` do id) e quantos restam (recontado no banco ao fim).
+Fila vazia responde 200 com contadores zerados. Cada aprovação
+individual gera o aviso de decisão de sempre (central + SignalR/
+push + e-mail), best-effort: falha de aviso não desfaz a aprovação;
+falha ao gravar um item não derruba os demais. Fica log de auditoria
+de cada chamada (admin, quantos, quando, falhas, restantes).
+
+**Sem migration**, sem variável nova. Preserve seu
+`appsettings.Development.json`, `wwwroot/uploads`, `.gitignore` e
+`render.yaml` ao substituir a pasta; commit/push no repositório do
+backend (e do front). Teste: cadastre 2–3 locais/solicitações,
+clique em **Aprovar todos** na aba da fila e confira a contagem, a
+fila vazia e o aviso chegando para cada dono.

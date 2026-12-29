@@ -19,6 +19,11 @@ namespace Parking.Application.Services;
 /// de dono (aprovar/recusar) avisa a conta por e-mail via
 /// <see cref="IEmailSender"/>; sem SMTP nada quebra (em Development o
 /// aviso sai no console da API) e falha de envio não desfaz a decisão.
+///
+/// O botão "Aprovar todos" (places/approve-all e
+/// owner-requests/approve-all) aprova a fila pending em massa com o
+/// mesmo aviso individual por item — ver
+/// <see cref="ApproveAllPlacesAsync"/>.
 /// </summary>
 public class AdminService(
     IUserRepository users,
@@ -35,6 +40,15 @@ public class AdminService(
     TimeProvider timeProvider,
     ILogger<AdminService> logger)
 {
+    /// <summary>
+    /// Teto de aprovações por chamada do "Aprovar todos": fila maior que
+    /// isso aprova os mais antigos e o restante fica para a próxima
+    /// chamada (remainingCount diz quantos). O teto segura o tempo da
+    /// requisição — cada aprovação grava e avisa (central/SignalR/push
+    /// + e-mail) individualmente, igual à aprovação um a um.
+    /// </summary>
+    private const int ApproveAllLimit = 200;
+
     /// <summary>True se o e-mail está na lista de administradores do servidor.</summary>
     public bool IsAdmin(string? email) => adminOptions.IsAdmin(email);
 
@@ -156,6 +170,104 @@ public class AdminService(
     }
 
     /// <summary>
+    /// "Aprovar todos" da fila de locais (POST
+    /// /admin-api/places/approve-all): aprova os locais pending ativos
+    /// mais antigos, até <see cref="ApproveAllLimit"/> por chamada.
+    /// Só pending é tocado — approved/rejected/suspended e local
+    /// desativado pelo dono ficam intactos, como na fila. Cada local
+    /// aprovado gera o mesmo aviso da aprovação individual (central de
+    /// alertas + SignalR/push via NotificationService e e-mail via
+    /// IEmailSender).
+    ///
+    /// Isolamento de falha: cada item é carregado rastreado por id,
+    /// aprovado e gravado sozinho. Exceção ao carregar/gravar um item
+    /// não derruba os demais — loga com o id, limpa o rastreamento
+    /// (para a gravação recusada não envenenar o item seguinte), o item
+    /// continua pending e entra em failedCount. Falha só no aviso,
+    /// depois da gravação, não desfaz a aprovação nem conta como falha:
+    /// é logada e o lote segue (o outro canal do aviso ainda é tentado).
+    /// Item que deixou de estar pending entre a listagem e a sua vez
+    /// (outra decisão simultânea) é pulado sem contar como falha.
+    /// remainingCount é recontado ao fim: inclui os que falharam e os
+    /// que ficaram além do teto. Fila vazia responde 200 com contadores
+    /// zerados, sem erro. Fica registro de auditoria no log (quem
+    /// aprovou em massa, quantos, quando), no padrão da exclusão de
+    /// usuário.
+    /// </summary>
+    public async Task<AdminApproveAllResponse> ApproveAllPlacesAsync(
+        Guid adminId, CancellationToken cancellationToken = default)
+    {
+        var admin = await RequireAdminAsync(adminId, cancellationToken);
+        var ids = await parkingLots.ListPendingPlaceIdsForAdminAsync(
+            ApproveAllLimit, cancellationToken);
+        var approvedCount = 0;
+        var failedCount = 0;
+        foreach (var id in ids)
+        {
+            try
+            {
+                var lot = await parkingLots.GetForAdminApprovalAsync(
+                    id, cancellationToken);
+                if (lot is null
+                    || lot.ApprovalStatus != PlaceApprovalStatus.Pending)
+                {
+                    logger.LogInformation(
+                        "Aprovação em massa de locais: local {PlaceId} não " +
+                        "está mais pending ativo e foi pulado.", id);
+                    continue;
+                }
+                lot.Approve(NowUtc());
+                await parkingLots.SaveChangesAsync(cancellationToken);
+                approvedCount++;
+                await NotifyPlaceApprovedBestEffortAsync(lot, cancellationToken);
+            }
+            catch (Exception exception)
+                when (!cancellationToken.IsCancellationRequested)
+            {
+                failedCount++;
+                logger.LogError(exception,
+                    "Aprovação em massa de locais: falha ao aprovar o " +
+                    "local {PlaceId}; ele continua na fila.", id);
+            }
+            finally
+            {
+                // Tracker limpo a cada item: gravação recusada não é
+                // tentada de novo no próximo e o contexto não acumula a
+                // fila inteira.
+                parkingLots.ClearChangeTracker();
+            }
+        }
+
+        var byStatus = await parkingLots.CountByApprovalStatusAsync(
+            cancellationToken);
+        var remainingCount = byStatus.GetValueOrDefault(
+            PlaceApprovalStatus.Pending);
+        logger.LogInformation(
+            "Aprovação em massa de locais: admin {AdminId} ({AdminEmail}) " +
+            "aprovou {ApprovedCount} local(is) em {ApprovedAtUtc:O}; " +
+            "{FailedCount} falha(s), {RemainingCount} ainda na fila.",
+            admin.Id, admin.Email, approvedCount, NowUtc(),
+            failedCount, remainingCount);
+        return new AdminApproveAllResponse(
+            approvedCount, failedCount, remainingCount,
+            ApproveAllMessage(approvedCount, failedCount, remainingCount,
+                approvedSingular: "1 local aprovado.",
+                approvedPlural: "{0} locais aprovados.",
+                noneApproved: "Nenhum local foi aprovado.",
+                emptyQueue: "Nenhum local aguardando aprovação.",
+                failedSingular:
+                    "1 não pôde ser aprovado e continua na fila.",
+                failedPlural:
+                    "{0} não puderam ser aprovados e continuam na fila.",
+                remainingSingular:
+                    "Resta 1 local aguardando aprovação — " +
+                    "aprove novamente para continuar.",
+                remainingPlural:
+                    "Restam {0} locais aguardando aprovação — " +
+                    "aprove novamente para continuar."));
+    }
+
+    /// <summary>
     /// Fila de solicitações de acesso de dono: status omitido é a fila
     /// pending (mais antigas primeiro); "approved"/"rejected" mostram o
     /// histórico de decisões. Valor fora da lista é 400.
@@ -220,6 +332,90 @@ public class AdminService(
             user.OwnerRequestEstablishmentName ?? string.Empty,
             "rejected", reason, cancellationToken);
         return ToAdminOwnerRequest(user);
+    }
+
+    /// <summary>
+    /// "Aprovar todos" da fila de solicitações de dono (POST
+    /// /admin-api/owner-requests/approve-all): aprova as solicitações
+    /// pending mais antigas, até <see cref="ApproveAllLimit"/> por
+    /// chamada. Só pending com solicitação de fato é tocado —
+    /// none/approved/rejected ficam intactos. Cada conta aprovada gera
+    /// o mesmo aviso da aprovação individual (central de alertas +
+    /// SignalR/push via NotificationService e e-mail via
+    /// IEmailSender). Isolamento de falha, remainingCount recontado,
+    /// fila vazia sem erro e auditoria em log seguem o mesmo desenho de
+    /// <see cref="ApproveAllPlacesAsync"/>.
+    /// </summary>
+    public async Task<AdminApproveAllResponse> ApproveAllOwnerRequestsAsync(
+        Guid adminId, CancellationToken cancellationToken = default)
+    {
+        var admin = await RequireAdminAsync(adminId, cancellationToken);
+        var ids = await users.ListPendingOwnerRequestIdsAsync(
+            ApproveAllLimit, cancellationToken);
+        var approvedCount = 0;
+        var failedCount = 0;
+        foreach (var id in ids)
+        {
+            try
+            {
+                var user = await users.GetByIdAsync(id, cancellationToken);
+                if (user is null
+                    || user.OwnerAccessStatus != OwnerAccessStatus.Pending
+                    || user.OwnerRequestedAtUtc is null)
+                {
+                    logger.LogInformation(
+                        "Aprovação em massa de donos: solicitação da conta " +
+                        "{UserId} não está mais pending e foi pulada.", id);
+                    continue;
+                }
+                user.ApproveOwnerAccess(NowUtc());
+                await users.SaveChangesAsync(cancellationToken);
+                approvedCount++;
+                await NotifyOwnerRequestApprovedBestEffortAsync(
+                    user, cancellationToken);
+            }
+            catch (Exception exception)
+                when (!cancellationToken.IsCancellationRequested)
+            {
+                failedCount++;
+                logger.LogError(exception,
+                    "Aprovação em massa de donos: falha ao aprovar a " +
+                    "solicitação da conta {UserId}; ela continua na fila.",
+                    id);
+            }
+            finally
+            {
+                users.ClearChangeTracker();
+            }
+        }
+
+        var remainingCount = await users.CountOwnerRequestsAsync(
+            OwnerAccessStatus.Pending, cancellationToken);
+        logger.LogInformation(
+            "Aprovação em massa de donos: admin {AdminId} ({AdminEmail}) " +
+            "aprovou {ApprovedCount} solicitação(ões) de dono em " +
+            "{ApprovedAtUtc:O}; {FailedCount} falha(s), " +
+            "{RemainingCount} ainda na fila.",
+            admin.Id, admin.Email, approvedCount, NowUtc(),
+            failedCount, remainingCount);
+        return new AdminApproveAllResponse(
+            approvedCount, failedCount, remainingCount,
+            ApproveAllMessage(approvedCount, failedCount, remainingCount,
+                approvedSingular: "1 solicitação de dono aprovada.",
+                approvedPlural: "{0} solicitações de dono aprovadas.",
+                noneApproved: "Nenhuma solicitação de dono foi aprovada.",
+                emptyQueue:
+                    "Nenhuma solicitação de dono aguardando aprovação.",
+                failedSingular:
+                    "1 não pôde ser aprovada e continua na fila.",
+                failedPlural:
+                    "{0} não puderam ser aprovadas e continuam na fila.",
+                remainingSingular:
+                    "Resta 1 solicitação de dono aguardando aprovação — " +
+                    "aprove novamente para continuar.",
+                remainingPlural:
+                    "Restam {0} solicitações de dono aguardando " +
+                    "aprovação — aprove novamente para continuar."));
     }
 
     public async Task<IReadOnlyList<AdminUserResponse>> ListUsersAsync(Guid adminId,
@@ -423,6 +619,128 @@ public class AdminService(
         if (owner is null) return;
         await emailSender.SendPlaceReviewDecisionAsync(
             owner.Email, owner.Name, lot.Name, decision, reason, cancellationToken);
+    }
+
+    /// <summary>
+    /// Aviso de local aprovado na aprovação em massa: os mesmos dois
+    /// canais da aprovação individual (central + e-mail), mas cada um
+    /// isolado — a decisão já está gravada quando isto roda, então
+    /// falha de aviso é logada e nunca derruba o lote nem conta como
+    /// falha do item; se a central falhar, o e-mail ainda é tentado
+    /// (e vice-versa). O tracker é limpo após falha na central para um
+    /// aviso não gravado não envenenar o próximo item.
+    /// </summary>
+    private async Task NotifyPlaceApprovedBestEffortAsync(ParkingLot lot,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await notificationService.NotifyPlaceDecisionAsync(
+                lot, NotificationService.TypePlaceApproved,
+                reason: null, reactivated: false, cancellationToken);
+        }
+        catch (Exception exception)
+            when (!cancellationToken.IsCancellationRequested)
+        {
+            logger.LogError(exception,
+                "Aprovação em massa de locais: local {PlaceId} aprovado, " +
+                "mas o aviso na central de alertas falhou.", lot.Id);
+            parkingLots.ClearChangeTracker();
+        }
+
+        var owner = lot.Owner
+            ?? await users.GetByIdAsync(lot.OwnerId, cancellationToken);
+        if (owner is null) return;
+        try
+        {
+            await emailSender.SendPlaceReviewDecisionAsync(
+                owner.Email, owner.Name, lot.Name,
+                "approved", reason: null, cancellationToken);
+        }
+        catch (Exception exception)
+            when (!cancellationToken.IsCancellationRequested)
+        {
+            logger.LogError(exception,
+                "Aprovação em massa de locais: local {PlaceId} aprovado, " +
+                "mas o e-mail de decisão falhou.", lot.Id);
+        }
+    }
+
+    /// <summary>
+    /// Aviso de solicitação de dono aprovada na aprovação em massa:
+    /// mesmo desenho de <see cref="NotifyPlaceApprovedBestEffortAsync"/>
+    /// (central + e-mail, cada canal isolado, decisão já gravada).
+    /// </summary>
+    private async Task NotifyOwnerRequestApprovedBestEffortAsync(User user,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await notificationService.NotifyOwnerRequestDecisionAsync(
+                user, approved: true, reason: null, cancellationToken);
+        }
+        catch (Exception exception)
+            when (!cancellationToken.IsCancellationRequested)
+        {
+            logger.LogError(exception,
+                "Aprovação em massa de donos: solicitação da conta " +
+                "{UserId} aprovada, mas o aviso na central de alertas " +
+                "falhou.", user.Id);
+            users.ClearChangeTracker();
+        }
+
+        try
+        {
+            await emailSender.SendOwnerRequestDecisionAsync(
+                user.Email, user.Name,
+                user.OwnerRequestEstablishmentName ?? string.Empty,
+                "approved", reason: null, cancellationToken);
+        }
+        catch (Exception exception)
+            when (!cancellationToken.IsCancellationRequested)
+        {
+            logger.LogError(exception,
+                "Aprovação em massa de donos: solicitação da conta " +
+                "{UserId} aprovada, mas o e-mail de decisão falhou.",
+                user.Id);
+        }
+    }
+
+    /// <summary>
+    /// Resumo em português da aprovação em massa para o painel mostrar
+    /// direto (ex.: "12 locais aprovados. Restam 3 locais aguardando
+    /// aprovação — aprove novamente para continuar."). Quem falhou já
+    /// está dentro do remainingCount recontado, então a parte do
+    /// "restam" só fala de quem ficou além das falhas (teto).
+    /// </summary>
+    private static string ApproveAllMessage(
+        int approvedCount, int failedCount, int remainingCount,
+        string approvedSingular, string approvedPlural,
+        string noneApproved, string emptyQueue,
+        string failedSingular, string failedPlural,
+        string remainingSingular, string remainingPlural)
+    {
+        if (approvedCount == 0 && failedCount == 0 && remainingCount == 0)
+            return emptyQueue;
+        var parts = new List<string>
+        {
+            approvedCount switch
+            {
+                0 => noneApproved,
+                1 => approvedSingular,
+                _ => string.Format(approvedPlural, approvedCount),
+            },
+        };
+        if (failedCount == 1)
+            parts.Add(failedSingular);
+        else if (failedCount > 1)
+            parts.Add(string.Format(failedPlural, failedCount));
+        var beyondFailed = remainingCount - failedCount;
+        if (beyondFailed == 1)
+            parts.Add(remainingSingular);
+        else if (beyondFailed > 1)
+            parts.Add(string.Format(remainingPlural, beyondFailed));
+        return string.Join(" ", parts);
     }
 
     private static PlaceApprovalStatus? ParseStatus(string? status)

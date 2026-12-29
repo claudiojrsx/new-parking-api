@@ -76,4 +76,25 @@ public class UserRepository(ParkingDbContext db) : IUserRepository
         db.Users.CountAsync(
             u => u.OwnerAccessStatus == OwnerAccessStatus.Pending,
             cancellationToken);
+
+    public async Task<IReadOnlyList<Guid>> ListPendingOwnerRequestIdsAsync(
+        int take, CancellationToken cancellationToken = default) =>
+        await db.Users.AsNoTracking()
+            .Where(u => u.OwnerAccessStatus == OwnerAccessStatus.Pending
+                && u.OwnerRequestedAtUtc != null)
+            .OrderBy(u => u.OwnerRequestedAtUtc)
+            .ThenBy(u => u.CreatedAt)
+            .ThenBy(u => u.Id)
+            .Take(take)
+            .Select(u => u.Id)
+            .ToListAsync(cancellationToken);
+
+    public Task<int> CountOwnerRequestsAsync(OwnerAccessStatus status,
+        CancellationToken cancellationToken = default) =>
+        db.Users.CountAsync(
+            u => u.OwnerAccessStatus == status
+                && u.OwnerRequestedAtUtc != null,
+            cancellationToken);
+
+    public void ClearChangeTracker() => db.ChangeTracker.Clear();
 }

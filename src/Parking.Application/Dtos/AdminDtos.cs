@@ -84,6 +84,23 @@ public record AdminPlaceResponse(
 public record AdminReasonRequest(string? Reason);
 
 /// <summary>
+/// Resultado da aprovação em massa (POST /admin-api/places/approve-all e
+/// POST /admin-api/owner-requests/approve-all): quantos itens pending
+/// foram aprovados nesta chamada (teto de 200, os mais antigos
+/// primeiro), quantos falharam individualmente e continuam na fila e
+/// quantos ainda aguardam aprovação ao fim da chamada (inclui os que
+/// falharam e os que ficaram além do teto). Fila vazia não é erro:
+/// contadores zerados e a mensagem dizendo que não há nada aguardando.
+/// <paramref name="Message"/> é o resumo em português para o painel
+/// mostrar direto.
+/// </summary>
+public record AdminApproveAllResponse(
+    int ApprovedCount,
+    int FailedCount,
+    int RemainingCount,
+    string Message);
+
+/// <summary>
 /// Usuário na visão da administração (GET /admin-api/users).
 /// OwnerAccessStatus é "none", "pending", "approved" ou "rejected".
 /// CouponsClaimedCount/ReviewsCount alimentam o resumo da confirmação

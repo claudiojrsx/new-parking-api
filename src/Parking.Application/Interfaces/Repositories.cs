@@ -43,6 +43,33 @@ public interface IUserRepository
     /// <summary>Quantas solicitações de dono aguardam análise (summary).</summary>
     Task<int> CountPendingOwnerRequestsAsync(
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Ids das solicitações de dono pending mais antigas (mesma definição
+    /// da fila: pending e com solicitação de fato), até
+    /// <paramref name="take"/> — a aprovação em massa carrega cada conta
+    /// rastreada por id (<see cref="GetByIdAsync"/>) para uma falha não
+    /// envenenar as demais. Somente leitura.
+    /// </summary>
+    Task<IReadOnlyList<Guid>> ListPendingOwnerRequestIdsAsync(int take,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Quantas solicitações de dono estão num status, na mesma definição
+    /// da fila (<see cref="ListOwnerRequestsAsync"/>: só quem de fato
+    /// solicitou). A aprovação em massa reconta os pending ao fim para
+    /// dizer quantos ficaram na fila.
+    /// </summary>
+    Task<int> CountOwnerRequestsAsync(OwnerAccessStatus status,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Limpa o rastreamento do contexto (descarta alterações ainda não
+    /// gravadas). A aprovação em massa usa depois de uma falha individual
+    /// para a gravação recusada não ser tentada de novo no item seguinte;
+    /// o próximo item é recarregado do banco.
+    /// </summary>
+    void ClearChangeTracker();
 }
 
 /// <summary>
@@ -201,6 +228,34 @@ public interface IParkingLotRepository
     /// <summary>Contagem de locais ativos por status de aprovação (summary).</summary>
     Task<IReadOnlyDictionary<PlaceApprovalStatus, int>> CountByApprovalStatusAsync(
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Ids dos locais pending ativos mais antigos (fila de aprovação:
+    /// local desativado pelo dono fica fora, como em
+    /// <see cref="ListForAdminAsync"/>), até <paramref name="take"/> — a
+    /// aprovação em massa carrega cada local rastreado por id
+    /// (<see cref="GetForAdminApprovalAsync"/>) para uma falha não
+    /// envenenar os demais. Somente leitura.
+    /// </summary>
+    Task<IReadOnlyList<Guid>> ListPendingPlaceIdsForAdminAsync(int take,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Local ativo com o dono carregado, rastreado, sem os filhos da
+    /// prévia — é o que a aprovação (individual em massa) precisa para
+    /// gravar a decisão e avisar o dono, sem carregar fotos/horários de
+    /// cada item da fila. Null se não existir ou estiver desativado.
+    /// </summary>
+    Task<ParkingLot?> GetForAdminApprovalAsync(Guid id,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Limpa o rastreamento do contexto (descarta alterações ainda não
+    /// gravadas). A aprovação em massa usa depois de uma falha individual
+    /// para a gravação recusada não ser tentada de novo no item seguinte;
+    /// o próximo item é recarregado do banco.
+    /// </summary>
+    void ClearChangeTracker();
 
     Task SaveChangesAsync(CancellationToken cancellationToken = default);
 }

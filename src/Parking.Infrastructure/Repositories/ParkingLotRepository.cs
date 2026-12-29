@@ -235,6 +235,26 @@ public class ParkingLotRepository(ParkingDbContext db) : IParkingLotRepository
         return photoUrls.Distinct().ToList();
     }
 
+    public async Task<IReadOnlyList<Guid>> ListPendingPlaceIdsForAdminAsync(
+        int take, CancellationToken cancellationToken = default) =>
+        await db.ParkingLots.AsNoTracking()
+            .Where(p => p.IsActive
+                && p.ApprovalStatus == PlaceApprovalStatus.Pending)
+            .OrderBy(p => p.SubmittedAtUtc ?? p.CreatedAt)
+            .ThenBy(p => p.CreatedAt)
+            .ThenBy(p => p.Id)
+            .Take(take)
+            .Select(p => p.Id)
+            .ToListAsync(cancellationToken);
+
+    public Task<ParkingLot?> GetForAdminApprovalAsync(Guid id,
+        CancellationToken cancellationToken = default) =>
+        db.ParkingLots
+            .Include(p => p.Owner)
+            .FirstOrDefaultAsync(p => p.Id == id && p.IsActive, cancellationToken);
+
+    public void ClearChangeTracker() => db.ChangeTracker.Clear();
+
     public Task SaveChangesAsync(CancellationToken cancellationToken = default) =>
         db.SaveChangesAsync(cancellationToken);
 }
