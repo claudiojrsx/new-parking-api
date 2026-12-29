@@ -7,7 +7,8 @@ namespace Parking.Application.Services;
 /// <summary>
 /// "Noite completa" (GET /public/parking-lots/{id}/night-plan, sem
 /// login): a partir de um destino que não é estacionamento (bar,
-/// quiosque de praia, pizzaria, café ou estúdio de beleza), sugere os
+/// quiosque de praia, pizzaria, café, estúdio de beleza ou sorveteria),
+/// sugere os
 /// estacionamentos perto dele para a pessoa deixar o carro e ir a pé.
 ///
 /// Serviço fino, sem regra de negócio nova: compõe o que já existe —
@@ -101,7 +102,7 @@ public class NightPlanService(ParkingLotService parkingLotService,
         if (destination.Type == "parking")
             throw new ValidationException(
                 "A Noite completa parte de um bar, quiosque de praia, " +
-                "pizzaria, café ou estúdio de beleza: escolha um deles " +
+                "pizzaria, café, estúdio de beleza ou sorveteria: escolha um deles " +
                 "como destino para ver os estacionamentos perto dele.");
 
         // Busca pública de sempre, recortada: só estacionamentos, a

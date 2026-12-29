@@ -8,9 +8,10 @@ internal record DemoMenuItem(string Name, string? Description, decimal Price,
 internal record DemoMenuCategory(string Name, DemoMenuItem[] Items);
 
 /// <summary>
-/// Cardápios fictícios completos dos 6 quiosques, 6 bares, 2 pizzarias e
-/// 2 cafés de exemplo, mais as listas de serviços dos 2 estúdios de
-/// beleza (mesma estrutura de categorias/itens), combinando com o perfil
+/// Cardápios fictícios completos dos 6 quiosques, 6 bares, 2 pizzarias,
+/// 2 cafés e 2 sorveterias de exemplo, mais as listas de serviços dos
+/// 2 estúdios de beleza (mesma estrutura de categorias/itens),
+/// combinando com o perfil
 /// de cada um (descrição, etiquetas e faixa de preço do
 /// <see cref="DemoDataSeeder"/>). Nomes, descrições e
 /// preços inventados em português; 9–17 itens por local, 2–3 destaques,
@@ -571,6 +572,62 @@ internal static class DemoMenus
                 [
                     new("Spa dos pés", "Escalda-pés, esfoliação e hidratação profunda.", 60.00m),
                     new("Hidratação das mãos", "Máscara nutritiva e massagem relaxante.", 40.00m),
+                ]),
+            ],
+
+            // ----- Sorveterias -----
+
+            ["Sorveteria Gelato da Orla Exemplo"] =
+            [
+                new("Self-service",
+                [
+                    new("Self-service por peso (100 g)", "Monte seu pote com os sabores do dia e os acompanhamentos da bancada.", 9.90m, Featured: true, Photo: true),
+                    new("Casquinha artesanal", "Casquinha crocante feita na casa, para acompanhar o self-service.", 4.00m),
+                ]),
+                new("Gelatos",
+                [
+                    new("Bola de gelato artesanal", "Sabores da estação: pistache, manga, coco queimado e chocolate belga.", 14.00m, Featured: true, Photo: true),
+                    new("Copo duplo", "Duas bolas a escolher, com calda da casa.", 24.00m),
+                    new("Pote para levar 500 ml", "Até dois sabores, para a família toda.", 42.00m),
+                ]),
+                new("Açaí",
+                [
+                    new("Açaí tradicional 400 ml", "Batido com banana e xarope de guaraná, granola por cima.", 26.00m, Featured: true, Photo: true),
+                    new("Açaí zero açúcar 400 ml", "Batido com banana, sem xarope; acompanha morango e granola.", 28.00m),
+                    new("Barca de açaí para dois", "Com frutas da estação, leite ninho e paçoca.", 49.90m, Available: false),
+                ]),
+                new("Milk-shakes e bebidas",
+                [
+                    new("Milk-shake de chocolate", "Com sorvete da casa e calda de chocolate, 400 ml.", 22.00m),
+                    new("Suco natural de maracujá", "Feito na hora, 400 ml.", 13.00m),
+                    new("Água mineral", "500 ml, com ou sem gás.", 6.00m),
+                ]),
+            ],
+
+            ["Sorveteria Doce Maré Exemplo"] =
+            [
+                new("Sorvetes",
+                [
+                    new("Bola no copinho", "Sabores clássicos: creme, chocolate, morango e flocos.", 10.00m, Featured: true, Photo: true),
+                    new("Casquinha dupla", "Duas bolas na casquinha crocante.", 17.00m),
+                    new("Sundae da casa", "Sorvete de creme, calda quente e castanha picada.", 19.90m, Photo: true),
+                    new("Picolé artesanal", "Frutas da estação, sem corante.", 8.00m),
+                ]),
+                new("Açaí",
+                [
+                    new("Açaí 300 ml", "Monte com até três acompanhamentos.", 21.00m, Featured: true),
+                    new("Açaí 500 ml", "Monte com até cinco acompanhamentos.", 29.00m),
+                    new("Açaí com cupuaçu 400 ml", "Metade açaí, metade cupuaçu, com granola.", 27.00m, Available: false),
+                ]),
+                new("Para levar",
+                [
+                    new("Pote 1 litro", "Até três sabores, ideal para o fim de semana.", 54.00m),
+                    new("Bolo de sorvete (fatia)", "Camadas de sorvete e bolo de chocolate.", 16.00m),
+                ]),
+                new("Bebidas",
+                [
+                    new("Milk-shake de morango", "Com morango fresco, 400 ml.", 20.00m),
+                    new("Refrigerante lata", "350 ml, gelado.", 7.00m),
                 ]),
             ],
 

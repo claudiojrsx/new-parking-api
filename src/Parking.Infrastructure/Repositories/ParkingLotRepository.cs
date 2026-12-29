@@ -35,6 +35,9 @@ public class ParkingLotRepository(ParkingDbContext db) : IParkingLotRepository
             .Include(p => p.WeeklyHours)
             .Include(p => p.Photos.OrderBy(photo => photo.SortOrder))
             .Where(p => p.IsActive && p.ApprovalStatus == PlaceApprovalStatus.Approved)
+            // "Só com vagas" = vaga CONFIRMADA: totalSpots = 0 (vagas
+            // desconhecidas, availableSpots = 0) fica fora do filtro,
+            // sem ser tratado como lotado em nenhum outro lugar.
             .Where(p => !onlyAvailable || (p.Availability != null && p.Availability.AvailableSpots > 0))
             .ToListAsync(cancellationToken);
 

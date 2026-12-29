@@ -19,12 +19,13 @@ public record DemoSeedResult(bool UserCreated, string DemoUserName,
     int ReservationsEnabledCount = 0,
     int PizzeriasCreated = 0, int PizzeriasAlreadyExisted = 0,
     int CafesCreated = 0, int CafesAlreadyExisted = 0,
-    int BeautyStudiosCreated = 0, int BeautyStudiosAlreadyExisted = 0);
+    int BeautyStudiosCreated = 0, int BeautyStudiosAlreadyExisted = 0,
+    int IceCreamShopsCreated = 0, int IceCreamShopsAlreadyExisted = 0);
 
 /// <summary>
-/// Seed de demonstração: usuário dono demo + 30 locais fictícios — 12
-/// estacionamentos, 6 quiosques de praia, 6 bares, 2 pizzarias, 2 cafés
-/// e 2 estúdios de beleza (nomes inventados, sem
+/// Seed de demonstração: usuário dono demo + 32 locais fictícios — 12
+/// estacionamentos, 6 quiosques de praia, 6 bares, 2 pizzarias, 2 cafés,
+/// 2 estúdios de beleza e 2 sorveterias (nomes inventados, sem
 /// marcas reais; os endereços de exemplo ficam em bairros de Santos, mas
 /// é só dado de demonstração — o sistema é para várias cidades) — para
 /// exercitar busca, mapa, galeria de fotos e "aberto agora" com volume de
@@ -162,7 +163,7 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
         var rewardsCreated = await SeedDemoRewardAsync(demoLots, cancellationToken);
 
         // Reservas de mesa/vaga/horário de exemplo: ligadas nos 2
-        // primeiros de cada tipo (capacidades 10/8/6/8/6/4), só onde ainda
+        // primeiros de cada tipo (capacidades 10/8/6/8/6/4/6), só onde ainda
         // estiver desligado. Sem reserva fictícia e sem aviso: quem
         // testar pede a dele de verdade com outra conta.
         var reservationsEnabled = await SeedDemoReservationsAsync(
@@ -259,7 +260,9 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
             createdByType.GetValueOrDefault(PlaceType.Cafe),
             existingByType.GetValueOrDefault(PlaceType.Cafe),
             createdByType.GetValueOrDefault(PlaceType.BeautyStudio),
-            existingByType.GetValueOrDefault(PlaceType.BeautyStudio));
+            existingByType.GetValueOrDefault(PlaceType.BeautyStudio),
+            createdByType.GetValueOrDefault(PlaceType.IceCreamShop),
+            existingByType.GetValueOrDefault(PlaceType.IceCreamShop));
     }
 
     /// <summary>
@@ -317,7 +320,8 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
     /// Campanhas de cupom de exemplo no primeiro local de cada tipo:
     /// estacionamento ("10% na primeira hora"), quiosque
     /// ("Caipirinha em dobro"), bar ("Porção grátis acima de
-    /// R$ 80"), pizzaria, café e estúdio de beleza, ativas e válidas por
+    /// R$ 80"), pizzaria, café, estúdio de beleza e sorveteria, ativas e
+    /// válidas por
     /// 60 dias a partir da primeira execução
     /// do seed. Idempotente por lote: só cria onde o local ainda não tiver
     /// NENHUMA campanha — campanha real ou editada nunca é tocada, rodar de
@@ -354,6 +358,10 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
                 "10% na primeira manicure",
                 "Mostre o código no atendimento e ganhe 10% de desconto na " +
                 "primeira manicure. Um cupom por pessoa.", 50),
+            (demoLots.FirstOrDefault(d => d.Spec.Type == PlaceType.IceCreamShop).Lot,
+                "Segunda bola grátis",
+                "Na compra de uma bola no copinho ou na casquinha, mostre o " +
+                "código e a segunda bola é por conta da casa. Um cupom por pessoa.", 50),
         };
         var targetIds = targets
             .Where(t => t.Lot is not null)
@@ -432,8 +440,8 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
     /// <summary>
     /// Reservas de mesa/vaga/horário de exemplo: liga as reservas nos
     /// dois primeiros de cada tipo da lista (estacionamento 10 vagas,
-    /// quiosque 8 mesas, bar 6 mesas, pizzaria 8 mesas, café 6 mesas e
-    /// estúdio de beleza 4 horários),
+    /// quiosque 8 mesas, bar 6 mesas, pizzaria 8 mesas, café 6 mesas,
+    /// estúdio de beleza 4 horários e sorveteria 6 mesas),
     /// só onde ainda estiver desligado — local já ligado (pelo seed
     /// anterior ou pelo dono, com a capacidade que ele escolheu) fica
     /// intocado, então rodar de novo não muda nada. Nenhuma reserva
@@ -460,6 +468,7 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
                 PlaceType.Pizzeria => 8,
                 PlaceType.Cafe => 6,
                 PlaceType.BeautyStudio => 4,
+                PlaceType.IceCreamShop => 6,
                 _ => 6,
             };
             lot.SetReservationSettings(enabled: true, capacity);
@@ -691,6 +700,29 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
             yield break;
         }
 
+        if (type == PlaceType.IceCreamShop)
+        {
+            yield return Weekly("Self-service em dobro na quarta",
+                PlaceEventCategory.Promotion,
+                "Na quarta, monte seu pote no self-service e o segundo " +
+                "sai com metade do preço para acompanhar.",
+                DayOfWeek.Wednesday, "15:00", "19:00");
+            yield return (position % 2) switch
+            {
+                0 => Weekly("Tarde de açaí no sábado", PlaceEventCategory.Other,
+                    "Açaí batido na hora com frutas da estação, sábado à tarde.",
+                    DayOfWeek.Saturday, "15:00", "18:00"),
+                _ => Weekly("Degustação de sabores na sexta", PlaceEventCategory.Other,
+                    "Prove os sabores novos da semana em colherinhas, sem custo.",
+                    DayOfWeek.Friday, "16:00", "19:00"),
+            };
+            yield return OneOff("Festival de gelato artesanal",
+                PlaceEventCategory.Other,
+                "Sabores especiais produzidos na casa, em edição limitada.",
+                oneOffDate, "14:00", "20:00");
+            yield break;
+        }
+
         // Bares: happy hour de sexta sempre, mais um semanal girando.
         yield return Weekly("Happy hour de sexta", PlaceEventCategory.HappyHour,
             "Chope e drinks clássicos com preço de happy hour para abrir " +
@@ -919,6 +951,7 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
                     PlaceType.Pizzeria => weekend ? 1.8 : 1.0,
                     PlaceType.Cafe => weekend ? 1.3 : 1.1,
                     PlaceType.BeautyStudio => weekend ? 1.2 : 1.0,
+                    PlaceType.IceCreamShop => weekend ? 1.9 : 1.0,
                     _ => weekend
                         ? beachNeighborhoods.Contains(spec.Neighborhood) ? 1.9
                             : spec.Neighborhood == "Centro" ? 0.35 : 0.9
@@ -981,7 +1014,8 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
     {
         // Janela do dia em que cada tipo recebe movimento: estacionamento
         // em horário comercial/de praia, quiosque de dia, bar e pizzaria
-        // à noite, café de manhã/tarde, estúdio em horário comercial.
+        // à noite, café de manhã/tarde, estúdio em horário comercial e
+        // sorveteria da tarde até a noite.
         var (firstHour, hourSpan) = placeType switch
         {
             PlaceType.BeachKiosk => (8, 12),
@@ -989,6 +1023,7 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
             PlaceType.Pizzeria => (17, 7),
             PlaceType.Cafe => (7, 12),
             PlaceType.BeautyStudio => (9, 10),
+            PlaceType.IceCreamShop => (11, 11),
             _ => (7, 16),
         };
         for (var i = 0; i < count; i++)
@@ -1110,6 +1145,10 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
             (PlaceType.BeautyStudio, 4) => BeautyFourStarComments,
             (PlaceType.BeautyStudio, 3) => BeautyThreeStarComments,
             (PlaceType.BeautyStudio, _) => BeautyLowStarComments,
+            (PlaceType.IceCreamShop, 5) => IceCreamFiveStarComments,
+            (PlaceType.IceCreamShop, 4) => IceCreamFourStarComments,
+            (PlaceType.IceCreamShop, 3) => IceCreamThreeStarComments,
+            (PlaceType.IceCreamShop, _) => IceCreamLowStarComments,
             (_, 5) => FiveStarComments,
             (_, 4) => FourStarComments,
             (_, 3) => ThreeStarComments,
@@ -1332,6 +1371,33 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
         "Esmalte descascou no dia seguinte. Decepcionante.",
     ];
 
+    private static readonly string[] IceCreamFiveStarComments =
+    [
+        "Self-service caprichado, sabores cremosos e preço por peso justo. Melhor sorvete do bairro.",
+        "Açaí batido na hora, do jeito que eu gosto, e atendimento rápido mesmo no domingo.",
+        "Gelato artesanal de verdade, dá para sentir a fruta. Virou parada obrigatória pós-praia.",
+        "Espaço gostoso para ir com as crianças e área externa pet friendly. Nota dez.",
+    ];
+
+    private static readonly string[] IceCreamFourStarComments =
+    [
+        "Sorvete muito bom, só a fila do self-service anda devagar no sábado à tarde.",
+        "Açaí ótimo e preço justo. Faltou um sabor sem lactose no dia que fui.",
+        "Ambiente agradável e sabores variados. A casquinha poderia ser mais crocante.",
+    ];
+
+    private static readonly string[] IceCreamThreeStarComments =
+    [
+        "Cumpre o básico, mas alguns sabores estavam com gelo demais.",
+        "Preço ok, porém o pote do delivery chegou meio derretido.",
+    ];
+
+    private static readonly string[] IceCreamLowStarComments =
+    [
+        "Esperamos 20 minutos na fila com a loja nem tão cheia.",
+        "Sorvete sem graça e preço acima das sorveterias vizinhas.",
+    ];
+
     private static readonly string[] OwnerResponsesToPraise =
     [
         "Obrigado pela avaliação! Esperamos você de volta em breve.",
@@ -1385,12 +1451,13 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
     private static Func<Guid, List<OpeningHour>> Open24Hours() =>
         lotId => Enum.GetValues<DayOfWeek>().Select(day => AllDay(lotId, day)).ToList();
 
-    // ----- Os 30 exemplos (nomes, números e vagas fictícios) -----
+    // ----- Os 32 exemplos (nomes, números e vagas fictícios) -----
     // Os 12 estacionamentos vêm primeiro, na mesma ordem de sempre: o
     // índice alimenta as sementes determinísticas de métricas/avaliações,
     // então lote antigo regenerado do zero gera o mesmo histórico. Os
-    // quiosques (orla/bairros de praia), bares, pizzarias, cafés e
-    // estúdios de beleza entram depois, nessa ordem. Descrição/etiquetas dos estacionamentos só nascem em seed
+    // quiosques (orla/bairros de praia), bares, pizzarias, cafés,
+    // estúdios de beleza e sorveterias entram depois, nessa ordem.
+    // Descrição/etiquetas dos estacionamentos só nascem em seed
     // novo — lote antigo já existente não é alterado.
 
     private record DemoLot(
@@ -1657,5 +1724,23 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
             "Estúdio especializado em unhas e sobrancelhas na Vila Mathias, com agendamento online e atendimento pontual.",
             2, LiveStatus.Unknown,
             ["manicure", "pedicure", "sobrancelha"], 4.4),
+
+        // ----- Sorveterias -----
+        new(PlaceType.IceCreamShop,
+            "Sorveteria Gelato da Orla Exemplo", "Av. Marechal Floriano Peixoto, 240 - Gonzaga, Santos/SP", "Gonzaga",
+            -23.9668, -46.3308, 0m, 0m, null, null, 0, 0,
+            Commercial("11:00", "22:00", ("11:00", "23:00"), ("11:00", "23:00")),
+            Amenities.SelfService | Amenities.Acai | Amenities.Delivery | Amenities.OutdoorArea | Amenities.PetFriendly | Amenities.KidsArea | Amenities.Accessible | Amenities.Wifi | Amenities.Pix | Amenities.CreditCard,
+            "Sorveteria self-service no Gonzaga, a poucos passos da praia: gelato artesanal, açaí batido na hora e área externa para a família.",
+            2, LiveStatus.Busy,
+            ["self-service", "açaí", "gelato artesanal"], 4.7),
+        new(PlaceType.IceCreamShop,
+            "Sorveteria Doce Maré Exemplo", "Av. Pedro Lessa, 820 - Aparecida, Santos/SP", "Aparecida",
+            -23.9778, -46.3120, 0m, 0m, null, null, 0, 0,
+            EveryDay("12:00", "22:00"),
+            Amenities.Acai | Amenities.Delivery | Amenities.OutdoorArea | Amenities.KidsArea | Amenities.Pix | Amenities.CreditCard,
+            "Sorveteria de bairro na Aparecida, com açaí montado do seu jeito, potes para levar e delivery rápido na região.",
+            1, LiveStatus.Quiet,
+            ["açaí", "sorvete artesanal", "delivery"], 4.4),
     ];
 }

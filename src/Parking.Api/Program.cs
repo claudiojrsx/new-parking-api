@@ -185,8 +185,9 @@ builder.Services.AddSwaggerGen(options =>
         Title = "Maré API",
         Version = "v1",
         Description = "Backend do Maré: busca pública de estacionamentos, quiosques de praia, bares, " +
-                      "pizzarias, cafés e estúdios de beleza " +
-                      "(sem login, /public/parking-lots — filtre por type=parking|beachKiosk|bar|pizzeria|cafe|beautyStudio), área do dono " +
+                      "pizzarias, cafés, estúdios de beleza e sorveterias " +
+                      "(sem login, /public/parking-lots — filtre por type=parking|beachKiosk|bar|pizzeria|cafe|beautyStudio|iceCreamShop " +
+                      "ou lista com OU, ex.: type=bar,pizzeria,cafe,iceCreamShop), área do dono " +
                       "com autenticação JWT e CRUD (/parking-lots) e conta opcional do visitante (/me: favoritos, " +
                       "cupons e avaliações sincronizados e central de alertas em /me/notifications; " +
                       "pegar cupom e avaliar aceitam JWT opcional; reservar mesa/vaga/horário exige login: " +
@@ -257,6 +258,8 @@ if (seedRequested)
                       $"{result.CafesAlreadyExisted} já existiam.");
     Console.WriteLine($"  Estúdios de beleza: {result.BeautyStudiosCreated} criados, " +
                       $"{result.BeautyStudiosAlreadyExisted} já existiam.");
+    Console.WriteLine($"  Sorveterias: {result.IceCreamShopsCreated} criadas, " +
+                      $"{result.IceCreamShopsAlreadyExisted} já existiam.");
     Console.WriteLine(result.ReviewsCreated > 0
         ? $"Avaliações de exemplo geradas: {result.ReviewsCreated} avaliações fictícias dos últimos 60 dias " +
           "(só nos locais que ainda não tinham nenhuma)."
@@ -286,7 +289,7 @@ if (seedRequested)
         : "Recompensa de fidelidade de exemplo: os locais de exemplo já tinham recompensa, nada foi criado de novo.");
     Console.WriteLine(result.ReservationsEnabledCount > 0
         ? $"Reservas de exemplo ligadas: {result.ReservationsEnabledCount} local(is) " +
-          "(2 primeiros de cada tipo de exemplo, capacidades 10/8/6/8/6/4; " +
+          "(2 primeiros de cada tipo de exemplo, capacidades 10/8/6/8/6/4/6; " +
           "só onde ainda estava desligado, sem reserva fictícia)."
         : "Reservas de exemplo: os locais de exemplo já estavam com reservas ligadas, nada foi alterado.");
     Console.WriteLine(result.PlaceEventsCreated > 0

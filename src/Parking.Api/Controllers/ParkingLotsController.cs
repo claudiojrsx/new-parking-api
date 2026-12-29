@@ -10,7 +10,8 @@ namespace Parking.Api.Controllers;
 
 /// <summary>
 /// CRUD dos locais do dono autenticado: estacionamentos, quiosques de
-/// praia, bares, pizzarias, cafés e estúdios de beleza. A rota mantém o
+/// praia, bares, pizzarias, cafés, estúdios de beleza e sorveterias. A
+/// rota mantém o
 /// nome histórico /parking-lots para todos os tipos; quem distingue é o
 /// campo type do payload/resposta.
 /// </summary>
@@ -25,7 +26,8 @@ public class ParkingLotsController(ParkingLotService parkingLotService,
 
     /// <summary>
     /// Cria um local. type: "parking" (padrão quando omitido),
-    /// "beachKiosk", "bar", "pizzeria", "cafe" ou "beautyStudio" —
+    /// "beachKiosk", "bar", "pizzeria", "cafe", "beautyStudio" ou
+    /// "iceCreamShop" —
     /// imutável depois. Estacionamento exige
     /// priceTable e usa totalSpots/availableSpots (priceLevel/liveStatus
     /// são normalizados para null/"unknown"); os demais tipos usam priceLevel
@@ -41,7 +43,9 @@ public class ParkingLotsController(ParkingLotService parkingLotService,
     /// woodFiredOven, wifi, outdoorArea, petFriendly, kidsArea, accessible,
     /// pix, creditCard; cafe: wifi, remoteWork, petFriendly, outdoorArea,
     /// kidsArea, accessible, pix, creditCard; beautyStudio: onlineBooking,
-    /// onSiteParking, accessible, wifi, pix, creditCard) — código
+    /// onSiteParking, accessible, wifi, pix, creditCard; iceCreamShop:
+    /// selfService, acai, delivery, outdoorArea, petFriendly, kidsArea,
+    /// accessible, wifi, pix, creditCard) — código
     /// incompatível é 400 nomeando.
     /// </summary>
     [HttpPost]

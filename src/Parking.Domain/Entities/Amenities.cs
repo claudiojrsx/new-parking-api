@@ -9,8 +9,9 @@ namespace Parking.Domain.Entities;
 ///
 /// As 8 primeiras flags são as históricas do estacionamento (bits 0–7,
 /// intocados para não invalidar dados já gravados); as 8 seguintes (bits
-/// 8–15) são as de quiosque/bar e as 6 últimas (bits 16–21) as de
-/// pizzaria/café/estúdio de beleza — bits novos só no fim, nunca
+/// 8–15) são as de quiosque/bar, as 6 seguintes (bits 16–21) as de
+/// pizzaria/café/estúdio de beleza e as 2 últimas (bits 22–23) as de
+/// sorveteria — bits novos só no fim, nunca
 /// renumerando os existentes. Quais flags valem para cada
 /// <see cref="PlaceType"/> é regra da Application (código incompatível com
 /// o tipo retorna 400 nomeando o código).
@@ -50,4 +51,9 @@ public enum Amenities
     OnlineBooking = 1 << 20,
     /// <summary>Estacionamento no local (estúdio de beleza).</summary>
     OnSiteParking = 1 << 21,
+    // Sorveteria.
+    /// <summary>Self-service de sorvete por peso (sorveteria).</summary>
+    SelfService = 1 << 22,
+    /// <summary>Açaí no cardápio (sorveteria).</summary>
+    Acai = 1 << 23,
 }

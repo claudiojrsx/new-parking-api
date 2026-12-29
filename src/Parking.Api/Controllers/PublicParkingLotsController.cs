@@ -8,7 +8,8 @@ namespace Parking.Api.Controllers;
 
 /// <summary>
 /// Busca pública de locais (sem login): estacionamentos, quiosques de
-/// praia, bares, pizzarias, cafés e estúdios de beleza. Só ativos, sem
+/// praia, bares, pizzarias, cafés, estúdios de beleza e sorveterias. Só
+/// ativos, sem
 /// dados do dono. A rota mantém o nome histórico /public/parking-lots
 /// para todos os tipos.
 /// </summary>
@@ -105,9 +106,11 @@ public class PublicParkingLotsController(
 
     /// <summary>
     /// Lista locais ativos de todos os tipos. Todos os parâmetros são
-    /// opcionais: type (parking, beachKiosk, bar, pizzeria, cafe ou
-    /// beautyStudio; omitido, vazio ou all
-    /// = todos; inválido é 400), search (nome/endereço/bairro/descrição/
+    /// opcionais: type (parking, beachKiosk, bar, pizzeria, cafe,
+    /// beautyStudio ou iceCreamShop; omitido, vazio ou all = todos; ou
+    /// lista separada por vírgula com lógica OU entre tipos, ex.:
+    /// type=bar,pizzeria,cafe,iceCreamShop — item inválido/vazio é 400,
+    /// duplicados são deduplicados), search (nome/endereço/bairro/descrição/
     /// etiquetas, sem diferenciar acentos), neighborhood,
     /// latitude+longitude (juntas; ordena por distância e preenche
     /// distanceKm), radiusKm (exige coordenadas), onlyAvailable (só
@@ -118,7 +121,8 @@ public class PublicParkingLotsController(
     /// motorcycles, evCharging, accessible, pix, creditCard, beachService,
     /// showers, wifi, liveMusic, outdoorArea, petFriendly, kidsArea,
     /// tvSports, delivery, allYouCanEat, woodFiredOven, remoteWork,
-    /// onlineBooking, onSiteParking — lógica E: precisa ter todas as
+    /// onlineBooking, onSiteParking, selfService, acai — lógica E:
+    /// precisa ter todas as
     /// pedidas), sort (distance,
     /// priceAsc, priceDesc, name ou rating = melhor avaliados, sem
     /// avaliação por último; onlyWithCoupon (só locais com cupom pegável
@@ -129,7 +133,7 @@ public class PublicParkingLotsController(
     /// hora no estacionamento e
     /// faixa priceLevel nos demais tipos, sem faixa por último — na busca
     /// de todos os tipos agrupa estacionamentos, quiosques, bares,
-    /// pizzarias, cafés e estúdios de beleza nessa
+    /// pizzarias, cafés, estúdios de beleza e sorveterias nessa
     /// ordem e ordena pelo preço dentro do grupo; omitido mantém o
     /// padrão: distância com coordenadas, nome sem) e minRating (média
     /// mínima das avaliações visíveis, de 1 a 5; sem avaliação fica fora).
@@ -225,8 +229,8 @@ public class PublicParkingLotsController(
         Ok(await placeWeatherService.GetPublicAsync(id, cancellationToken));
 
     /// <summary>
-    /// "Noite completa" do destino (bar, quiosque, pizzaria, café ou
-    /// estúdio de beleza; sem login): o destino e os
+    /// "Noite completa" do destino (bar, quiosque, pizzaria, café,
+    /// estúdio de beleza ou sorveteria; sem login): o destino e os
     /// estacionamentos ativos/aprovados perto dele, ranqueados para a
     /// noite (aberto agora conhecido e com vaga conhecida primeiro,
     /// distância pesando forte, cupom pegável/reserva como empurrão —

@@ -39,7 +39,7 @@ public record OpeningHourResponse(
 
 /// <summary>
 /// Payload de criação e de edição (PUT) de um local — estacionamento,
-/// quiosque de praia, bar, pizzaria, café ou estúdio de beleza
+/// quiosque de praia, bar, pizzaria, café, estúdio de beleza ou sorveteria
 /// (<paramref name="Type"/>). As rotas mantêm o
 /// nome histórico <c>/parking-lots</c> para todos os tipos.
 ///
@@ -103,7 +103,9 @@ public record UpsertParkingLotRequest(
     /// petFriendly, kidsArea, accessible, pix, creditCard; cafe = wifi,
     /// remoteWork, petFriendly, outdoorArea, kidsArea, accessible, pix,
     /// creditCard; beautyStudio = onlineBooking, onSiteParking,
-    /// accessible, wifi, pix, creditCard. Na criação,
+    /// accessible, wifi, pix, creditCard; iceCreamShop = selfService,
+    /// acai, delivery, outdoorArea, petFriendly, kidsArea, accessible,
+    /// wifi, pix, creditCard. Na criação,
     /// null/vazio = nenhuma. Na edição, null = não mexe; lista vazia limpa;
     /// lista preenchida substitui o conjunto. Código desconhecido ou
     /// incompatível com o tipo é 400 nomeando o código.
@@ -123,7 +125,7 @@ public record UpsertParkingLotRequest(
     int? AvailableSpots,
     /// <summary>
     /// Tipo do local: "parking", "beachKiosk", "bar", "pizzeria",
-    /// "cafe" ou "beautyStudio". Omitido/null na
+    /// "cafe", "beautyStudio" ou "iceCreamShop". Omitido/null na
     /// criação assume "parking". Imutável: na edição, omitido ou igual ao
     /// salvo é ok; diferente retorna 400.
     /// </summary>
@@ -185,7 +187,7 @@ public record AvailabilityResponse(int TotalSpots, int AvailableSpots, DateTime 
 public record ParkingLotResponse(
     Guid Id,
     Guid OwnerId,
-    /// <summary>Tipo do local: "parking", "beachKiosk", "bar", "pizzeria", "cafe" ou "beautyStudio".</summary>
+    /// <summary>Tipo do local: "parking", "beachKiosk", "bar", "pizzeria", "cafe", "beautyStudio" ou "iceCreamShop".</summary>
     string Type,
     string Name,
     string Address,

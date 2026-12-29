@@ -7,7 +7,8 @@ namespace Parking.Application.Services;
 
 /// <summary>
 /// Cardápio dos locais que não são estacionamento (quiosque, bar,
-/// pizzaria e café; no estúdio de beleza é a lista de serviços, na mesma
+/// pizzaria, café e sorveteria; no estúdio de beleza é a lista de
+/// serviços, na mesma
 /// estrutura): categorias ordenadas com
 /// itens (nome, descrição, preço, disponibilidade, destaque e foto).
 /// Estacionamento não tem cardápio — na área do dono as rotas retornam
@@ -353,7 +354,7 @@ public class MenuService(IParkingLotRepository parkingLots, IMenuRepository menu
         if (lot.Type == PlaceType.Parking)
             throw new ValidationException(
                 "Cardápio só se aplica a quiosques de praia, bares, pizzarias, " +
-                "cafés e estúdios de beleza (lista de serviços). " +
+                "cafés, sorveterias e estúdios de beleza (lista de serviços). " +
                 "Este local é um estacionamento: ele usa tabela de preços e vagas, " +
                 "sem cardápio.");
         return lot;
