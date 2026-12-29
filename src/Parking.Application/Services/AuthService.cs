@@ -181,11 +181,18 @@ public class AuthService(
     private AuthResponse BuildResponse(User user)
     {
         var (token, expiresAt) = jwtTokenService.GenerateToken(user);
+        // Mesmo plano efetivo/recursos do perfil (GET /me), para o
+        // front já saber os cadeados no login.
+        var now = timeProvider.GetUtcNow().UtcDateTime;
+        var (plan, planExpiresAtUtc) =
+            PlanAccess.ProfilePlan(user, adminOptions, now);
         return new AuthResponse(token, expiresAt, new UserResponse(
             user.Id, user.Name, user.Email, adminOptions.IsAdmin(user.Email),
             OwnerAccess.StatusCode(user.OwnerAccessStatus),
             OwnerAccess.CanCreatePlaces(user, adminOptions),
-            OwnerAccess.ToResponse(user)));
+            OwnerAccess.ToResponse(user),
+            plan, planExpiresAtUtc,
+            PlanAccess.Features(user, adminOptions, now)));
     }
 
     /// <summary>32 bytes de aleatoriedade criptográfica em base64url (43 caracteres).</summary>

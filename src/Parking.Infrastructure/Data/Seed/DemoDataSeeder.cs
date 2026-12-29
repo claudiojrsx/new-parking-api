@@ -74,6 +74,10 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
         // Conta demo é dona aprovada (senão a trava de criação barraria
         // gerenciar os exemplos); idempotente se ela já existia.
         user.ApproveOwnerAccessAsDemoSeed();
+        // Conta demo no plano multi (sem validade): os exemplos têm
+        // cupons, recompensa de pontos, câmeras, reservas e agenda, e
+        // a trava de plano não pode barrar a demonstração local.
+        user.SetPlanAsDemoSeed();
 
         // Chave de idempotência dos exemplos: tipo + nome + bairro, dentro
         // da conta demo. Os estacionamentos do seed antigo têm Type

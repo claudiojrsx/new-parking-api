@@ -83,6 +83,59 @@ public class User
     /// <summary>Quando a administração decidiu a última solicitação (UTC).</summary>
     public DateTime? OwnerReviewedAtUtc { get; private set; }
 
+    // ----- plano da conta (gating de recursos do dono) -----
+
+    /// <summary>
+    /// Plano gravado da conta: essential (grátis, padrão), plus, pro
+    /// ou multi. Ver <see cref="AccountPlan"/>. Quem atribui é a
+    /// administração (PUT /admin-api/users/{id}/plan); não há
+    /// pagamento online nesta etapa. O plano EFETIVO (com validade
+    /// vencida caindo para essential e admin podendo tudo) é regra da
+    /// Application (PlanAccess), não deste campo.
+    /// </summary>
+    public AccountPlan Plan { get; private set; } = AccountPlan.Essential;
+
+    /// <summary>
+    /// Validade do plano gravado (UTC); null = sem validade (não
+    /// vence). Vencida, o plano efetivo volta a essential na hora de
+    /// conferir recurso — sem apagar nem esconder o que já foi criado
+    /// (grandfather: cupom antigo continua pegável/validável, evento
+    /// existente continua público, reserva já feita continua
+    /// gerenciável, câmera já publicada continua visível).
+    /// </summary>
+    public DateTime? PlanExpiresAtUtc { get; private set; }
+
+    /// <summary>
+    /// Administração atribui (ou troca) o plano da conta, com validade
+    /// opcional. Validade no passado é aceita de propósito: o plano
+    /// efetivo cai para essential de imediato (é um jeito de encerrar
+    /// um plano pago sem apagar o registro do que foi atribuído).
+    /// </summary>
+    public void SetPlan(AccountPlan plan, DateTime? planExpiresAtUtc)
+    {
+        Plan = plan;
+        PlanExpiresAtUtc = planExpiresAtUtc is { } expires
+            ? DateTime.SpecifyKind(
+                expires.Kind == DateTimeKind.Local
+                    ? expires.ToUniversalTime()
+                    : expires,
+                DateTimeKind.Utc)
+            : null;
+    }
+
+    /// <summary>
+    /// Seed de demonstração: a conta demo fica no plano multi (sem
+    /// validade), para os exemplos locais — cupons, recompensa de
+    /// pontos, câmeras, reservas, agenda, métricas — funcionarem sem
+    /// a trava de plano barrar a demonstração. Idempotente: rodar o
+    /// seed de novo só garante o multi.
+    /// </summary>
+    public void SetPlanAsDemoSeed()
+    {
+        Plan = AccountPlan.Multi;
+        PlanExpiresAtUtc = null;
+    }
+
     // ----- preferências da central de alertas -----
     // Uma por categoria de aviso; todas nascem ligadas. Categoria
     // desligada NÃO gera aviso novo (a geração confere antes de criar);

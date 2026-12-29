@@ -33,7 +33,7 @@ namespace Parking.Application.Services;
 /// </summary>
 public class PlaceEventService(IParkingLotRepository parkingLots,
     IPlaceEventRepository events, NotificationService notificationService,
-    TimeProvider timeProvider)
+    PlanGate planGate, TimeProvider timeProvider)
 {
     /// <summary>Máximo de eventos por local (ativos + pausados).</summary>
     public const int MaxEventsPerLot = 30;
@@ -69,6 +69,11 @@ public class PlaceEventService(IParkingLotRepository parkingLots,
     {
         var lot = await GetOwnedLotAsync(ownerId, parkingLotId, cancellationToken);
         var fields = ParseFields(request, isActiveDefault: true);
+        // Trava de plano: agenda de eventos é Plus ou acima. Evento
+        // já existente continua público (grandfather) e excluir é
+        // sempre permitido.
+        await planGate.RequireAsync(ownerId, PlanFeature.Events,
+            cancellationToken);
 
         var existing = await events.ListByLotAsync(lot.Id, cancellationToken);
         if (existing.Count >= MaxEventsPerLot)
@@ -107,6 +112,9 @@ public class PlaceEventService(IParkingLotRepository parkingLots,
         var existing = await events.ListByLotAsync(lot.Id, cancellationToken);
         var placeEvent = FindEvent(existing, eventId);
         var fields = ParseFields(request, isActiveDefault: placeEvent.IsActive);
+        // Editar (inclusive reativar pausado) também é Plus ou acima.
+        await planGate.RequireAsync(ownerId, PlanFeature.Events,
+            cancellationToken);
         var wasActive = placeEvent.IsActive;
 
         placeEvent.Update(fields.Title, fields.Category, fields.Description,

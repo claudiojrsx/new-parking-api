@@ -945,6 +945,16 @@ namespace Parking.Infrastructure.Data.Migrations.SqlServer
                         .HasMaxLength(300)
                         .HasColumnType("nvarchar(300)");
 
+                    b.Property<string>("Plan")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasDefaultValue("essential");
+
+                    b.Property<DateTime?>("PlanExpiresAtUtc")
+                        .HasColumnType("datetime2");
+
                     b.Property<int>("PointsBalance")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("int")

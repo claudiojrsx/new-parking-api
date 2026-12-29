@@ -101,10 +101,16 @@ public record AdminApproveAllResponse(
     string Message);
 
 /// <summary>
-/// Usuário na visão da administração (GET /admin-api/users).
+/// Usuário na visão da administração (GET /admin-api/users e resposta
+/// do PUT /admin-api/users/{id}/plan).
 /// OwnerAccessStatus é "none", "pending", "approved" ou "rejected".
 /// CouponsClaimedCount/ReviewsCount alimentam o resumo da confirmação
 /// de exclusão (o que vai embora junto com a conta).
+/// <paramref name="Plan"/>/<paramref name="PlanExpiresAtUtc"/> são o
+/// plano GRAVADO e a validade dele (o que a administração atribuiu —
+/// validade vencida aparece aqui como está, para dar para renovar; o
+/// plano efetivo, com vencido caindo para essential, é o do perfil
+/// da própria conta).
 /// </summary>
 public record AdminUserResponse(
     Guid Id,
@@ -116,7 +122,9 @@ public record AdminUserResponse(
     DateTime CreatedAt,
     string OwnerAccessStatus = "none",
     int CouponsClaimedCount = 0,
-    int ReviewsCount = 0);
+    int ReviewsCount = 0,
+    string Plan = "essential",
+    DateTime? PlanExpiresAtUtc = null);
 
 /// <summary>
 /// Confirmação da exclusão de conta pela administração

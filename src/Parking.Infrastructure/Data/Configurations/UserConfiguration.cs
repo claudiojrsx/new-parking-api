@@ -42,6 +42,21 @@ public class UserConfiguration : IEntityTypeConfiguration<User>
                 : code == "parking" ? PlaceType.Parking
                 : null);
 
+    // Plano da conta gravado como texto com os códigos da API
+    // ("essential"/"plus"/"pro"/"multi"), mesmo padrão do status de
+    // dono acima. Código desconhecido no banco cai para essential —
+    // nunca libera recurso pago por engano.
+    private static readonly ValueConverter<AccountPlan, string>
+        PlanConverter = new(
+            plan => plan == AccountPlan.Plus ? "plus"
+                : plan == AccountPlan.Pro ? "pro"
+                : plan == AccountPlan.Multi ? "multi"
+                : "essential",
+            code => code == "plus" ? AccountPlan.Plus
+                : code == "pro" ? AccountPlan.Pro
+                : code == "multi" ? AccountPlan.Multi
+                : AccountPlan.Essential);
+
     public void Configure(EntityTypeBuilder<User> builder)
     {
         // Saldo de pontos nunca negativo — última rede depois do lock
@@ -74,6 +89,16 @@ public class UserConfiguration : IEntityTypeConfiguration<User>
         builder.Property(u => u.OwnerRejectionReason).HasMaxLength(500);
         builder.Property(u => u.OwnerRequestedAtUtc);
         builder.Property(u => u.OwnerReviewedAtUtc);
+
+        // Plano da conta (gating de recursos do dono): contas
+        // existentes e novas nascem "essential" pelo default da
+        // coluna (migration AddUserPlan) e a validade nasce null
+        // (sem prazo). Conteúdo já criado continua válido/visível —
+        // a trava é em criar/editar/ativar novo (grandfather).
+        builder.Property(u => u.Plan)
+            .HasConversion(PlanConverter)
+            .HasMaxLength(20).HasDefaultValue(AccountPlan.Essential).IsRequired();
+        builder.Property(u => u.PlanExpiresAtUtc);
 
         // Preferências da central de alertas: nascem ligadas (default no
         // banco para as contas existentes entrarem recebendo avisos).

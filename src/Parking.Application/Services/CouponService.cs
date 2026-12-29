@@ -50,6 +50,7 @@ public class CouponService(
     NotificationService notificationService,
     PointsService pointsService,
     IRealtimeNotifier realtime,
+    PlanGate planGate,
     TimeProvider timeProvider)
 {
     /// <summary>Máximo de campanhas por local (todas, ativas ou não).</summary>
@@ -92,6 +93,11 @@ public class CouponService(
     {
         var lot = await GetOwnedLotAsync(ownerId, parkingLotId, cancellationToken);
         var fields = ParseFields(request, isActiveDefault: true);
+        // Trava de plano: criar campanha é Plus ou acima; campanha
+        // com pointsCost (recompensa de pontos) é Pro/Multi. Pegar e
+        // validar cupom já existente NÃO trava (grandfather).
+        await RequirePlanForCampaignAsync(ownerId, fields.PointsCost,
+            cancellationToken);
         ValidateWindow(fields, NowUtc());
 
         var existing = await coupons.ListCampaignsByLotAsync(lot.Id, cancellationToken);
@@ -128,6 +134,11 @@ public class CouponService(
         var lot = await GetOwnedLotAsync(ownerId, parkingLotId, cancellationToken);
         var campaign = await GetCampaignOfLotAsync(lot.Id, campaignId, cancellationToken);
         var fields = ParseFields(request, isActiveDefault: campaign.IsActive);
+        // Trava de plano também na edição (mesma regra da criação,
+        // pelo pointsCost resultante: tirar o custo de uma recompensa
+        // antiga só exige Plus; manter/pôr custo exige Pro/Multi).
+        await RequirePlanForCampaignAsync(ownerId, fields.PointsCost,
+            cancellationToken);
         ValidateWindow(fields, NowUtc());
         var wasActive = campaign.IsActive;
 
@@ -154,6 +165,12 @@ public class CouponService(
 
         var lot = await GetOwnedLotAsync(ownerId, parkingLotId, cancellationToken);
         var campaign = await GetCampaignOfLotAsync(lot.Id, campaignId, cancellationToken);
+        // Trava de plano só ao ATIVAR (recompensa antiga = Pro/Multi;
+        // campanha comum = Plus ou acima). Pausar é sempre permitido:
+        // dono sem plano pago pode parar a campanha quando quiser.
+        if (request.IsActive.Value)
+            await RequirePlanForCampaignAsync(ownerId, campaign.PointsCost,
+                cancellationToken);
         // Reativar campanha já vencida não faz sentido: a tela mostraria
         // "expired" do mesmo jeito, então barra com explicação (edite o
         // endsAt para estender). Pausar é sempre permitido.
@@ -744,6 +761,18 @@ public class CouponService(
     private static string HashDeviceToken(string? deviceToken) =>
         DeviceTokenHash.Hash(deviceToken,
             "Token do aparelho inválido: envie o header X-Device-Token gerado pelo aplicativo.");
+
+    /// <summary>
+    /// Trava de plano da campanha: com pointsCost (recompensa) é
+    /// recurso de pontos (Pro/Multi); sem custo, cupom comum (Plus ou
+    /// acima). Vale para criar, editar e ativar — nunca para pegar
+    /// (claim) nem validar cupom já existente.
+    /// </summary>
+    private Task RequirePlanForCampaignAsync(Guid ownerId, int? pointsCost,
+        CancellationToken cancellationToken) =>
+        planGate.RequireAsync(ownerId,
+            pointsCost is > 0 ? PlanFeature.Points : PlanFeature.Coupons,
+            cancellationToken);
 
     private async Task<ParkingLot> GetOwnedLotAsync(Guid ownerId, Guid parkingLotId,
         CancellationToken cancellationToken)

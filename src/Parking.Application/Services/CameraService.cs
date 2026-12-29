@@ -33,7 +33,8 @@ namespace Parking.Application.Services;
 /// renumera; reordenar exige exatamente os ids existentes, sem repetir).
 /// </summary>
 public class CameraService(IParkingLotRepository parkingLots,
-    IPlaceCameraRepository cameras, TimeProvider timeProvider)
+    IPlaceCameraRepository cameras, PlanGate planGate,
+    TimeProvider timeProvider)
 {
     /// <summary>Máximo de câmeras por local (qualquer tipo).</summary>
     public const int MaxCamerasPerLot = 4;
@@ -56,6 +57,11 @@ public class CameraService(IParkingLotRepository parkingLots,
         UpsertPlaceCameraRequest request, CancellationToken cancellationToken = default)
     {
         var lot = await GetOwnedLotAsync(ownerId, parkingLotId, cancellationToken);
+        // Trava de plano: câmeras são Pro/Multi (criar, editar e
+        // publicar). Câmera já publicada continua visível sem plano
+        // (grandfather); excluir e reordenar são sempre permitidos.
+        await planGate.RequireAsync(ownerId, PlanFeature.Cameras,
+            cancellationToken);
         var fields = ParseFields(request);
         if (fields.IsPublic && !fields.ConsentAccepted)
             throw new ValidationException(ConsentRequiredMessage);
@@ -88,6 +94,9 @@ public class CameraService(IParkingLotRepository parkingLots,
         CancellationToken cancellationToken = default)
     {
         var lot = await GetOwnedLotAsync(ownerId, parkingLotId, cancellationToken);
+        // Editar/tornar pública também é Pro/Multi.
+        await planGate.RequireAsync(ownerId, PlanFeature.Cameras,
+            cancellationToken);
         var fields = ParseFields(request);
         var existing = await cameras.ListByLotAsync(lot.Id, cancellationToken);
         var camera = FindCamera(existing, cameraId);

@@ -17,6 +17,7 @@ namespace Parking.Application.Services;
 public class MetricsService(
     IParkingLotRepository parkingLots,
     IParkingLotEventRepository events,
+    PlanGate planGate,
     TimeProvider timeProvider)
 {
     /// <summary>Máximo de locais por chamada em lote (impressões).</summary>
@@ -102,6 +103,11 @@ public class MetricsService(
         var lot = await parkingLots.GetByIdAsync(parkingLotId, cancellationToken);
         if (lot is null || lot.OwnerId != ownerId)
             throw new NotFoundException("Local não encontrado.");
+        // Trava de plano: métricas do dono são Pro/Multi. O registro
+        // público de eventos continua acontecendo sem plano — o que
+        // trava é ACESSAR o painel; ao assinar, o histórico está lá.
+        await planGate.RequireAsync(ownerId, PlanFeature.Metrics,
+            cancellationToken);
 
         var period = Period(days);
         var rows = await events.ListByLotsAsync(
@@ -119,6 +125,8 @@ public class MetricsService(
         Guid ownerId, int days, CancellationToken cancellationToken = default)
     {
         ValidateDays(days);
+        await planGate.RequireAsync(ownerId, PlanFeature.Metrics,
+            cancellationToken);
         var lots = await parkingLots.ListByOwnerAsync(ownerId, cancellationToken);
         var period = Period(days);
         var rows = lots.Count == 0

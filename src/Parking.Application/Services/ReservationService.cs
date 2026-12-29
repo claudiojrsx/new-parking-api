@@ -59,6 +59,7 @@ public class ReservationService(
     IUserRepository users,
     NotificationService notificationService,
     IRealtimeNotifier realtime,
+    PlanGate planGate,
     TimeProvider timeProvider)
 {
     /// <summary>Antecedência máxima do pedido.</summary>
@@ -86,6 +87,13 @@ public class ReservationService(
         // inativo ou não aprovado é 404 sem revelar o que existe.
         var lot = await parkingLots.GetActiveByIdAsync(placeId, cancellationToken)
             ?? throw new NotFoundException("Local não encontrado.");
+        // Trava de plano do pedido NOVO: exige dono Plus ou acima,
+        // mesmo que o local já tivesse reservas ligadas antes do
+        // gating (grandfather é só para reserva já feita, que o dono
+        // continua gerenciando). A conta conferida é a do dono do
+        // local, não a do visitante que pede.
+        await planGate.RequireAsync(lot.OwnerId, PlanFeature.Reservations,
+            cancellationToken);
         ValidateReservable(lot, userId, fields);
 
         var reservation = await reservations.InTransactionAsync(async () =>
@@ -102,6 +110,10 @@ public class ReservationService(
                 placeId, cancellationToken);
             if (freshLot is null || !freshLot.IsPubliclyVisible)
                 throw new NotFoundException("Local não encontrado.");
+            // Plano do dono reconferido dentro da transação, com o
+            // estado atual (pode ter vencido/sido trocado no caminho).
+            await planGate.RequireAsync(freshLot.OwnerId,
+                PlanFeature.Reservations, cancellationToken);
             ValidateReservable(freshLot, userId, fields);
 
             var overlapping = await reservations.ListOverlappingAsync(
@@ -254,6 +266,12 @@ public class ReservationService(
                 $"{ParkingLot.MinReservationCapacity} a " +
                 $"{ParkingLot.MaxReservationCapacity}.");
         var lot = await GetOwnedLotAsync(ownerId, placeId, cancellationToken);
+        // Trava de plano: LIGAR/configurar reservas é Plus ou acima.
+        // Desligar é sempre permitido (dono sem plano pago pode parar
+        // de receber pedidos; os já feitos ele continua gerenciando).
+        if (request.Enabled.Value)
+            await planGate.RequireAsync(ownerId, PlanFeature.Reservations,
+                cancellationToken);
         // Faixa conferida no Domain (400 em português).
         lot.SetReservationSettings(request.Enabled.Value, request.Capacity.Value);
         await parkingLots.SaveChangesAsync(cancellationToken);

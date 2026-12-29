@@ -945,6 +945,16 @@ namespace Parking.Infrastructure.Data.Migrations.Postgres
                         .HasMaxLength(300)
                         .HasColumnType("character varying(300)");
 
+                    b.Property<string>("Plan")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("essential");
+
+                    b.Property<DateTime?>("PlanExpiresAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<int>("PointsBalance")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("integer")

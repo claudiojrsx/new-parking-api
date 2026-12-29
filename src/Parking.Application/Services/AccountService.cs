@@ -385,13 +385,25 @@ public class AccountService(
             "Sua sessão não é mais válida. Entre novamente.");
 
     private async Task<ProfileResponse> ToProfileAsync(User user,
-        CancellationToken cancellationToken) => new(
-        user.Id, user.Name, user.Email, AsUtc(user.CreatedAt),
-        await parkingLots.CountByOwnerAsync(user.Id, cancellationToken),
-        adminOptions.IsAdmin(user.Email),
-        OwnerAccess.StatusCode(user.OwnerAccessStatus),
-        OwnerAccess.CanCreatePlaces(user, adminOptions),
-        OwnerAccess.ToResponse(user));
+        CancellationToken cancellationToken)
+    {
+        // Plano efetivo + recursos liberados (admin = "multi", tudo
+        // true): o front usa planFeatures para os cadeados e plan
+        // para exibir. A exportação reusa este perfil, então o plano
+        // vai junto nos dados exportados.
+        var now = NowUtc();
+        var (plan, planExpiresAtUtc) =
+            PlanAccess.ProfilePlan(user, adminOptions, now);
+        return new ProfileResponse(
+            user.Id, user.Name, user.Email, AsUtc(user.CreatedAt),
+            await parkingLots.CountByOwnerAsync(user.Id, cancellationToken),
+            adminOptions.IsAdmin(user.Email),
+            OwnerAccess.StatusCode(user.OwnerAccessStatus),
+            OwnerAccess.CanCreatePlaces(user, adminOptions),
+            OwnerAccess.ToResponse(user),
+            plan, planExpiresAtUtc,
+            PlanAccess.Features(user, adminOptions, now));
+    }
 
     private static FavoriteResponse ToFavoriteResponse(UserFavorite favorite) =>
         new(favorite.ParkingLotId, AsUtc(favorite.CreatedAt));

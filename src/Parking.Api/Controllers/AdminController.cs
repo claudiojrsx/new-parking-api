@@ -110,6 +110,20 @@ public class AdminController(AdminService adminService) : ControllerBase
         [FromQuery] string? search, CancellationToken cancellationToken) =>
         Ok(await adminService.ListUsersAsync(AdminId, search, cancellationToken));
 
+    /// <summary>
+    /// Atribui o plano da conta ({ plan, planExpiresAtUtc }): códigos
+    /// "essential"/"plus"/"pro"/"multi", validade opcional (omitida =
+    /// sem prazo). Só admin (403; anônimo 401), código inválido é 400
+    /// em português e a troca vale na hora, com registro de auditoria
+    /// no log do servidor.
+    /// </summary>
+    [HttpPut("users/{id:guid}/plan")]
+    public async Task<ActionResult<AdminUserResponse>> UpdateUserPlan(
+        Guid id, AdminUpdateUserPlanRequest request,
+        CancellationToken cancellationToken) =>
+        Ok(await adminService.UpdateUserPlanAsync(
+            AdminId, id, request, cancellationToken));
+
     [HttpPost("users/{id:guid}/block")]
     public async Task<ActionResult<AdminUserResponse>> BlockUser(Guid id,
         CancellationToken cancellationToken) =>

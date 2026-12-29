@@ -235,11 +235,12 @@ para cair no ponto correto do mapa. Para ver só um tipo:
 | POST | `/public/parking-lots/{id}/coupons/{campaignId}/claim` | — ou Bearer (header `X-Device-Token`) | Pega um cupom (um por aparelho/campanha; logado, um por conta e vincula — seção **Conta do visitante**; recompensa com `pointsCost` exige login e saldo — seção **Pontos e fidelidade**) |
 | POST | `/public/coupons/status` | — | Status de até 100 códigos ("meus cupons"); desconhecidos omitidos |
 | POST | `/auth/register` | — | Cria a conta e retorna o JWT; `accountType: "owner"` + `ownerRequest` nasce aguardando validação de dono — seção **Validação de dono de estabelecimento** |
-| GET/PATCH | `/me` | Bearer | Perfil da conta (`id`, `name`, `email`, `createdAt`, `placesCount`, `ownerAccessStatus`, `canCreatePlaces`, `ownerRequest`) / troca o nome — seções **Conta do visitante** e **Validação de dono de estabelecimento** |
+| GET/PATCH | `/me` | Bearer | Perfil da conta (`id`, `name`, `email`, `createdAt`, `placesCount`, `ownerAccessStatus`, `canCreatePlaces`, `ownerRequest`, `plan`, `planExpiresAtUtc`, `planFeatures`) / troca o nome — seções **Conta do visitante**, **Validação de dono de estabelecimento** e **Planos da Maré (gating)** |
 | POST | `/me/owner-request` | Bearer | Visitante/recusado solicita acesso de dono (`{ establishmentName, placeType, city, phone }`) e volta para análise; devolve o perfil |
 | GET | `/admin-api/owner-requests?status=pending\|approved\|rejected` | Bearer (admin) | Fila de solicitações de dono (omitido = `pending`, mais antigas primeiro) |
 | POST | `/admin-api/owner-requests/{userId}/approve` · `/reject` | Bearer (admin) | Aprova/recusa (com `{ reason }` obrigatório) a solicitação de dono; avisa por e-mail |
 | POST | `/admin-api/users/{id}/delete` | Bearer (admin) | Exclui a conta do usuário (irreversível; exige `{ confirmEmail }` igual ao e-mail da conta; admin não exclui a si mesmo nem outra conta administradora) |
+| PUT | `/admin-api/users/{id}/plan` | Bearer (admin) | Atribui o plano da conta (`{ plan, planExpiresAtUtc }`; códigos `essential`/`plus`/`pro`/`multi`, validade opcional) — seção **Planos da Maré (gating)** |
 | POST | `/me/change-password` | Bearer | Troca a senha conferindo a atual; invalida links de recuperação pendentes |
 | DELETE | `/me` | Bearer | Exclui a conta de verdade (com locais, exige `confirmDeletePlaces: true`, senão 409 com `placesCount`) |
 | GET | `/me/export` | Bearer | Exporta os dados da conta num JSON (perfil, favoritos, cupons, avaliações, locais, pontos, reservas) |
@@ -2801,3 +2802,100 @@ de cada chamada (admin, quantos, quando, falhas, restantes).
 backend (e do front). Teste: cadastre 2–3 locais/solicitações,
 clique em **Aprovar todos** na aba da fila e confira a contagem, a
 fila vazia e o aviso chegando para cada dono.
+
+## Planos da Maré (gating de recursos) (29/12/2026)
+
+Trava de recursos por **conta** do dono (não por local), no servidor.
+Sem pagamento online nesta etapa: quem atribui plano pago é a
+administração, manualmente (a página `/planos` do front mostra os
+preços e o contato; a ativação continua manual pela equipe).
+
+| Plano | Código | Preço | Libera |
+|---|---|---|---|
+| Essencial | `essential` | grátis | Mapa/busca, foto, horário, cardápio/serviços, movimento, avaliações — sem trava |
+| Plus | `plus` | R$ 29,90/mês por local | Essencial + cupons, agenda de eventos, reservas |
+| Pro | `pro` | R$ 49,90/mês por local | Plus + pontos/recompensas, câmeras, métricas do dono, avisos de marketing para quem favoritou (`pushMarketing`) |
+| Multi | `multi` | R$ 99,90/mês por conta | Recursos do Pro em até 10 locais da conta |
+
+O teto de 10 locais do Multi é **comercial** (acima disso, contato
+com a equipe): não há bloqueio técnico de criação de local, para não
+quebrar contas existentes com muitos locais. Visitante continua
+grátis para sempre e conta nova/existente nasce `essential`.
+
+**Modelo e migration**: `Users.Plan` (texto com o código da API,
+default `essential`) + `Users.PlanExpiresAtUtc` (nullable; null =
+sem validade). Migration **`AddUserPlan`** nos dois providers (SQL
+Server `20261229195050`, PostgreSQL `20261229195133`; scripts
+idempotentes `database/AddUserPlan.sql` e
+`database/PostgresAddUserPlan.sql`) — roda na subida no Render como
+as outras. Plano com validade vencida vale como `essential` na hora
+de conferir o recurso (o registro do plano/validade continua no
+banco, para a administração renovar). Conta administradora
+(`Admin:Emails`) pode tudo, independente do plano gravado. A conta
+demo do seed fica `multi` sem validade, para os exemplos locais
+funcionarem sem a trava barrar a demonstração.
+
+**Grandfather (conteúdo já criado continua válido/visível)**: a trava
+é em **criar/editar/ativar** recurso novo e em **acessar** métricas —
+nunca em usar o que já existe. Cupom antigo continua pegável pelo
+visitante e validável pelo dono até expirar; evento/agenda existente
+continua público; reserva já feita continua gerenciável
+(confirmar/recusar/cancelar/concluir/falta); câmera já publicada
+continua visível. Pausar campanha, desligar reservas, excluir
+campanha/evento/câmera e reordenar câmeras são sempre permitidos. A
+única exceção é **pedido novo de reserva**: exige dono Plus ou
+acima, mesmo que o local já tivesse reservas ligadas antes (as
+pendentes/confirmadas existentes o dono gerencia normalmente).
+Métricas: o registro público de eventos continua acontecendo sem
+plano — o que trava é abrir o painel; ao assinar, o histórico está
+lá.
+
+**Endpoints travados** (403 `{ "error": "Este recurso faz parte do
+plano Plus da Maré. Veja os planos para liberar." }`, com o nome do
+plano mínimo correto — Plus ou Pro):
+
+- Plus ou acima: criar/editar/ativar campanha de cupom, criar/editar
+  evento da agenda, ligar/configurar reservas do local e pedido novo
+  de reserva do visitante (conferido no plano do **dono** do local).
+- Pro/Multi: campanha com `pointsCost` (recompensa de pontos) ao
+  criar/editar/ativar, criar/editar câmera (inclusive publicar),
+  métricas do dono (por local e resumo).
+- Avisos de marketing (`pushMarketing`, Pro/Multi): a **geração** dos
+  avisos `placeQuiet`, `spotsAvailable`, `couponNew` e
+  `placeEventNew` para quem favoritou só acontece se o dono tiver o
+  recurso — dono Plus cria cupom/evento normalmente, mas o aviso a
+  quem favoritou não nasce (central e push são o mesmo ponto de
+  geração). Avisos transacionais (reserva, pontos ganhos, decisões,
+  administração) e o lembrete de cupom vencendo do próprio visitante
+  não são marketing e continuam como sempre.
+
+**DTOs**: perfil (`GET /me`, respostas do `PATCH /me` e do
+`POST /me/owner-request`, login/cadastro e exportação de dados)
+ganha `plan` (código **efetivo** — vencido já vem `essential`; admin
+vem `multi`), `planExpiresAtUtc` (validade gravada, nullable; admin
+vem null) e `planFeatures` `{ coupons, events, reservations,
+points, cameras, metrics, pushMarketing }` booleanos efetivos
+(admin = tudo true). O front usa `planFeatures` para os cadeados e
+`plan` para exibir; quem decide de verdade é o servidor.
+
+**Como a administração atribui**: `GET /admin-api/users` expõe
+`plan`/`planExpiresAtUtc` **gravados** (o que foi atribuído, mesmo
+vencido, para dar para renovar) e
+`PUT /admin-api/users/{id}/plan` com `{ "plan": "plus",
+"planExpiresAtUtc": "2027-01-31T00:00:00Z" }` troca o plano (validade
+omitida/null = sem prazo; validade no passado encerra o plano pago
+de imediato). Só admin (não-admin 403, anônimo 401), código inválido
+é 400 em português, a troca vale na hora (a trava lê o plano do
+banco a cada operação, sem precisar de token novo) e fica registro
+de auditoria no log do servidor (quem trocou, de quem, de qual
+plano/validade para qual, quando).
+
+Preserve seu `appsettings.Development.json`, `wwwroot/uploads`,
+`.gitignore` e `render.yaml` ao substituir a pasta; commit/push nos
+dois repositórios (a migration roda na subida no Render). Teste: com
+uma conta dona `essential`, tente criar cupom/evento, ligar reservas,
+cadastrar câmera e abrir métricas (403 nomeando Plus/Pro); atribua
+`plus` pelo painel/`PUT` e confira cupom/evento/reserva liberados e
+câmera/métricas ainda barrados; atribua `pro` e confira tudo
+liberado; ponha validade no passado e confira a volta ao Essencial
+sem o conteúdo antigo sumir.

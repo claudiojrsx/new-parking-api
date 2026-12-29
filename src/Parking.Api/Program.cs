@@ -49,6 +49,8 @@ builder.Services.AddScoped<CameraService>();
 builder.Services.AddScoped<CouponService>();
 builder.Services.AddScoped<AccountService>();
 builder.Services.AddScoped<AdminService>();
+// Trava de plano do dono (gating essential/plus/pro/multi).
+builder.Services.AddScoped<PlanGate>();
 builder.Services.AddScoped<NotificationService>();
 builder.Services.AddScoped<PushSubscriptionService>();
 builder.Services.AddScoped<PushDeliveryService>();

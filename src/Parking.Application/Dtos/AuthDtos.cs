@@ -42,7 +42,10 @@ public record MessageResponse(string Message);
 /// servidor. OwnerAccessStatus é "none" (visitante), "pending",
 /// "approved" ou "rejected"; CanCreatePlaces é true quando approved ou
 /// administrador; OwnerRequest é a última solicitação de dono (null se
-/// nunca pediu).
+/// nunca pediu). Plan/PlanExpiresAtUtc/PlanFeatures são os mesmos do
+/// perfil (GET /me): código efetivo do plano, validade gravada e
+/// recursos liberados — para o front já saber os cadeados no login,
+/// sem esperar o /me.
 /// </summary>
 public record UserResponse(
     Guid Id,
@@ -51,6 +54,9 @@ public record UserResponse(
     bool IsAdmin = false,
     string OwnerAccessStatus = "none",
     bool CanCreatePlaces = false,
-    OwnerRequestResponse? OwnerRequest = null);
+    OwnerRequestResponse? OwnerRequest = null,
+    string Plan = "essential",
+    DateTime? PlanExpiresAtUtc = null,
+    PlanFeaturesResponse? PlanFeatures = null);
 
 public record AuthResponse(string Token, DateTime ExpiresAt, UserResponse User);

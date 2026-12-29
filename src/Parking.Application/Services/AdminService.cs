@@ -520,6 +520,51 @@ public class AdminService(
             $"Conta de {deletedEmail} excluída. Os dados dela foram apagados da Maré.");
     }
 
+    /// <summary>
+    /// Atribui (ou troca) o plano de uma conta
+    /// (PUT /admin-api/users/{id}/plan { plan, planExpiresAtUtc }):
+    /// ativação manual do plano pago, sem pagamento online nesta
+    /// etapa. Só administração (403; anônimo nem chega aqui, é 401),
+    /// conta inexistente é 404 e código de plano inválido/ausente é
+    /// 400 em português. planExpiresAtUtc omitido/null = sem validade;
+    /// no passado, o plano efetivo cai para essential de imediato
+    /// (jeito de encerrar plano pago). A troca vale na hora — a trava
+    /// de recurso lê o plano do banco a cada operação, sem depender
+    /// de token novo — e fica registrada no log do servidor
+    /// (auditoria: quem trocou, de quem, de qual plano/validade para
+    /// qual, quando). Devolve o usuário como na lista, com o plano
+    /// gravado.
+    /// </summary>
+    public async Task<AdminUserResponse> UpdateUserPlanAsync(Guid adminId,
+        Guid id, AdminUpdateUserPlanRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var admin = await RequireAdminAsync(adminId, cancellationToken);
+        var plan = PlanAccess.ParseCode(request.Plan)
+            ?? throw new ValidationException(
+                "Informe um plano válido: \"essential\" (Essencial, " +
+                "grátis), \"plus\" (Plus), \"pro\" (Pro) ou " +
+                "\"multi\" (Multi).");
+        var user = await GetUserOrThrowAsync(id, cancellationToken);
+
+        var previousPlan = PlanAccess.Code(user.Plan);
+        var previousExpiresAtUtc = user.PlanExpiresAtUtc;
+        user.SetPlan(plan, request.PlanExpiresAtUtc);
+        await users.SaveChangesAsync(cancellationToken);
+
+        logger.LogInformation(
+            "Plano de conta alterado pela administração: admin {AdminId} " +
+            "({AdminEmail}) trocou o plano do usuário {UserId} " +
+            "({UserEmail}) de {PreviousPlan} (validade " +
+            "{PreviousPlanExpiresAtUtc:O}) para {Plan} (validade " +
+            "{PlanExpiresAtUtc:O}) em {ChangedAtUtc:O}.",
+            admin.Id, admin.Email, user.Id, user.Email,
+            previousPlan, previousExpiresAtUtc,
+            PlanAccess.Code(user.Plan), user.PlanExpiresAtUtc, NowUtc());
+
+        return await ToAdminUserAsync(user, cancellationToken);
+    }
+
     // ----- internos -----
 
     private DateTime NowUtc() => timeProvider.GetUtcNow().UtcDateTime;
@@ -555,7 +600,12 @@ public class AdminService(
             : DateTime.SpecifyKind(user.CreatedAt, DateTimeKind.Utc),
         OwnerAccess.StatusCode(user.OwnerAccessStatus),
         await coupons.CountClaimsByUserAsync(user.Id, cancellationToken),
-        await reviews.CountByUserAsync(user.Id, cancellationToken));
+        await reviews.CountByUserAsync(user.Id, cancellationToken),
+        // Plano GRAVADO + validade (o que a administração atribuiu),
+        // não o efetivo: validade vencida aparece como está, para
+        // dar para renovar pelo painel.
+        PlanAccess.Code(user.Plan),
+        OwnerAccess.AsUtc(user.PlanExpiresAtUtc));
 
     /// <summary>Conta com solicitação de dono; inexistente ou sem solicitação é 404.</summary>
     private async Task<User> GetOwnerRequestOrThrowAsync(Guid userId,

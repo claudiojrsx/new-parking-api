@@ -43,6 +43,18 @@ public record OwnerRequestResponse(
 /// <paramref name="CanCreatePlaces"/> é true quando approved ou conta
 /// administradora. O e-mail só aparece aqui e na exportação, sempre para a
 /// própria conta; nenhum DTO público carrega e-mail.
+///
+/// Plano da conta: <paramref name="Plan"/> é o código EFETIVO
+/// ("essential"/"plus"/"pro"/"multi" — validade vencida já cai para
+/// "essential" aqui; conta administradora vem "multi"),
+/// <paramref name="PlanExpiresAtUtc"/> é a validade gravada (null =
+/// sem prazo; para admin vem null) e
+/// <paramref name="PlanFeatures"/> são os recursos liberados pelo
+/// plano efetivo (admin = tudo true) — é o que o front usa para os
+/// cadeados, enquanto <paramref name="Plan"/> é o que ele exibe. A
+/// trava de verdade é no servidor (403 ao criar/editar/ativar
+/// recurso sem plano). Na exportação de dados o perfil vai junto, com
+/// plano, validade e recursos.
 /// </summary>
 public record ProfileResponse(
     Guid Id,
@@ -53,7 +65,10 @@ public record ProfileResponse(
     bool IsAdmin = false,
     string OwnerAccessStatus = "none",
     bool CanCreatePlaces = false,
-    OwnerRequestResponse? OwnerRequest = null);
+    OwnerRequestResponse? OwnerRequest = null,
+    string Plan = "essential",
+    DateTime? PlanExpiresAtUtc = null,
+    PlanFeaturesResponse? PlanFeatures = null);
 
 /// <summary>
 /// Trocar o nome de exibição (PATCH /me): 2 a 120 caracteres depois de
@@ -174,7 +189,8 @@ public record ExportPushSubscriptionsResponse(
     IReadOnlyList<ExportPushSubscriptionResponse> Items);
 
 /// <summary>
-/// Exportação dos dados da conta (GET /me/export): perfil, favoritos,
+/// Exportação dos dados da conta (GET /me/export): perfil (com plano,
+/// validade e recursos liberados), favoritos,
 /// cupons vinculados, avaliações próprias, locais próprios (resumo), as
 /// preferências da central de alertas, os pontos de fidelidade (saldo +
 /// histórico completo), as reservas da conta e as assinaturas de avisos

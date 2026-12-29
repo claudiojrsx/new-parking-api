@@ -70,6 +70,7 @@ public class NotificationService(
     IRealtimeNotifier realtime,
     PushDeliveryService pushDelivery,
     AdminOptions adminOptions,
+    PlanGate planGate,
     TimeProvider timeProvider)
 {
     public const int DefaultTake = 50;
@@ -211,6 +212,12 @@ public class NotificationService(
         CouponCampaign campaign, CancellationToken cancellationToken = default)
     {
         if (lot.ApprovalStatus != PlaceApprovalStatus.Approved || !lot.IsActive)
+            return;
+        // Aviso de marketing para quem favoritou (central + push) é
+        // recurso Pro/Multi do dono: dono Plus cria o cupom, mas o
+        // aviso couponNew só gera com pushMarketing liberado.
+        if (!await planGate.HasAsync(lot.OwnerId, PlanFeature.PushMarketing,
+                cancellationToken))
             return;
         var dedupeKey = CouponNewDedupeKey(campaign.Id);
         var recipientIds = await notifications.ListCouponRecipientIdsAsync(
@@ -386,6 +393,11 @@ public class NotificationService(
     {
         if (lot.ApprovalStatus != PlaceApprovalStatus.Approved || !lot.IsActive)
             return;
+        // Mesmo desenho do couponNew: agenda é Plus, mas o aviso de
+        // marketing placeEventNew para quem favoritou é Pro/Multi.
+        if (!await planGate.HasAsync(lot.OwnerId, PlanFeature.PushMarketing,
+                cancellationToken))
+            return;
         var dedupeKey = PlaceEventNewDedupeKey(placeEvent.Id);
         var recipientIds = await notifications.ListEventRecipientIdsAsync(
             lot.Id, lot.OwnerId, dedupeKey, cancellationToken);
@@ -433,6 +445,11 @@ public class NotificationService(
     public async Task NotifyPlaceQuietAsync(ParkingLot lot,
         CancellationToken cancellationToken = default)
     {
+        // Movimento em si é do Essencial (sem trava), mas avisar quem
+        // favoritou que o local ficou tranquilo é marketing Pro/Multi.
+        if (!await planGate.HasAsync(lot.OwnerId, PlanFeature.PushMarketing,
+                cancellationToken))
+            return;
         var recipientIds = await MovementRecipientsAsync(
             lot, TypePlaceQuiet, cancellationToken);
         if (recipientIds.Count == 0)
@@ -450,6 +467,11 @@ public class NotificationService(
     public async Task NotifySpotsAvailableAsync(ParkingLot lot, int availableSpots,
         CancellationToken cancellationToken = default)
     {
+        // Idem placeQuiet: vaga livre continua visível na busca para
+        // todo mundo; o aviso a quem favoritou é Pro/Multi do dono.
+        if (!await planGate.HasAsync(lot.OwnerId, PlanFeature.PushMarketing,
+                cancellationToken))
+            return;
         var recipientIds = await MovementRecipientsAsync(
             lot, TypeSpotsAvailable, cancellationToken);
         if (recipientIds.Count == 0)
