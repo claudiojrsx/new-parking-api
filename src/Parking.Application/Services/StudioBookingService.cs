@@ -233,8 +233,7 @@ public class StudioBookingService(
             cancellationToken);
         if (request.StartsAtUtc is null || request.EndsAtUtc is null)
             throw new ValidationException(
-                "Informe o início e o fim do bloqueio (startsAtUtc e " +
-                "endsAtUtc), em ISO 8601 UTC.");
+                "Informe o início e o fim do bloqueio.");
         StudioProfessional? professional = null;
         if (request.ProfessionalId is { } professionalId
             && professionalId != Guid.Empty)
@@ -311,7 +310,7 @@ public class StudioBookingService(
         var day = ParseSlotDate(date);
         if (serviceId is null || serviceId == Guid.Empty)
             throw new ValidationException(
-                "Informe o serviço (serviceId) para ver os horários livres.");
+                "Informe o serviço para ver os horários livres.");
         var (services, professionals) = await LoadPublicCatalogAsync(
             lot.Id, cancellationToken);
         var reason = await UnavailableReasonAsync(
@@ -453,8 +452,7 @@ public class StudioBookingService(
         var now = NowUtc();
         if (request.StartsAtUtc is null)
             throw new ValidationException(
-                "Informe o novo início do agendamento (startsAtUtc), " +
-                "em ISO 8601 UTC.");
+                "Informe o novo início do agendamento.");
         var startsAtUtc = AsUtc(request.StartsAtUtc.Value);
         if (startsAtUtc <= now)
             throw new ValidationException(
@@ -804,7 +802,7 @@ public class StudioBookingService(
         if (serviceIds.Distinct().Count() != serviceIds.Count
             || serviceIds.Any(id => id == Guid.Empty))
             throw new ValidationException(
-                "A lista de serviços do profissional (serviceIds) não pode " +
+                "A lista de serviços do profissional não pode " +
                 "repetir serviço nem trazer id vazio.");
         var categories = await menus.ListCategoriesAsync(
             placeId, cancellationToken);
@@ -813,7 +811,7 @@ public class StudioBookingService(
             .ToHashSet();
         if (serviceIds.Any(id => !ownItemIds.Contains(id)))
             throw new ValidationException(
-                "Todos os serviços do profissional (serviceIds) precisam " +
+                "Todos os serviços do profissional precisam " +
                 "ser serviços deste estúdio.");
         return serviceIds;
     }
@@ -899,8 +897,7 @@ public class StudioBookingService(
     {
         if (request.StartsAtUtc is null)
             throw new ValidationException(
-                "Informe o início do agendamento (startsAtUtc), " +
-                "em ISO 8601 UTC.");
+                "Informe o início do agendamento.");
         var startsAtUtc = AsUtc(request.StartsAtUtc.Value);
         if (startsAtUtc <= nowUtc)
             throw new ValidationException(

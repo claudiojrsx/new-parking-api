@@ -98,13 +98,13 @@ public class ReservationService(
                 userId, placeId, request, cancellationToken);
         if (request.ProfessionalId is not null)
             throw new ValidationException(
-                "Profissional (professionalId) só pode ser escolhido junto " +
-                "com um serviço (serviceId) da agenda do estúdio.");
+                "O profissional só pode ser escolhido junto " +
+                "com um serviço da agenda do estúdio.");
         if (lot.Type == PlaceType.BeautyStudio
             && lot.ReservationsEnabled && lot.StudioBookingEnabled)
             throw new ValidationException(
                 "Este estúdio trabalha com agenda por serviço: escolha um " +
-                "serviço (serviceId) e um horário da grade para agendar.");
+                "serviço e um horário da grade para agendar.");
 
         var fields = ParseCreateRequest(request, now);
         // Trava de plano do pedido NOVO: exige dono Plus ou acima,
