@@ -240,6 +240,7 @@ para cair no ponto correto do mapa. Para ver só um tipo:
 | GET | `/admin-api/owner-requests?status=pending\|approved\|rejected` | Bearer (admin) | Fila de solicitações de dono (omitido = `pending`, mais antigas primeiro) |
 | POST | `/admin-api/owner-requests/{userId}/approve` · `/reject` | Bearer (admin) | Aprova/recusa (com `{ reason }` obrigatório) a solicitação de dono; avisa por e-mail |
 | POST | `/admin-api/users/{id}/delete` | Bearer (admin) | Exclui a conta do usuário (irreversível; exige `{ confirmEmail }` igual ao e-mail da conta; admin não exclui a si mesmo nem outra conta administradora) |
+| PUT | `/admin-api/places/{id}` | Bearer (admin) | **Edita qualquer local** (mesmo payload/validações do dono; não muda dono nem status de aprovação; auditoria no log) — seção **Edição de qualquer local pelo admin** |
 | PUT | `/admin-api/users/{id}/plan` | Bearer (admin) | Atribui o plano da conta (`{ plan, planExpiresAtUtc }`; códigos `essential`/`plus`/`pro`/`multi`, validade opcional) — seção **Planos da Maré (gating)** |
 | POST | `/me/change-password` | Bearer | Troca a senha conferindo a atual; invalida links de recuperação pendentes |
 | DELETE | `/me` | Bearer | Exclui a conta de verdade (com locais, exige `confirmDeletePlaces: true`, senão 409 com `placesCount`) |
@@ -2899,3 +2900,41 @@ cadastrar câmera e abrir métricas (403 nomeando Plus/Pro); atribua
 câmera/métricas ainda barrados; atribua `pro` e confira tudo
 liberado; ponha validade no passado e confira a volta ao Essencial
 sem o conteúdo antigo sumir.
+
+
+## Edição de qualquer local pelo admin (30/12/2026)
+
+Pedido do Claudio: alterar locais de outra conta (ex.: os cadastrados
+pela Equipe Maré) com a própria conta administradora, sem precisar da
+senha do dono. **Sem migration** e sem variável nova.
+
+- `PUT /admin-api/places/{id}` — mesmo payload
+  (`UpsertParkingLotRequest`) e **mesmas validações** da edição do dono
+  (`PUT /parking-lots/{id}`): o núcleo é compartilhado
+  (`ParkingLotService.UpdateLotAsync`), então tipo imutável,
+  comodidades por tipo, horários estruturados e preço/vagas
+  desconhecidos (0 = não informado) se comportam igual nos dois
+  caminhos. Só admin (`Admin:Emails`): não-admin 403, anônimo 401,
+  local inexistente/inativo 404. Dono comum continua sem editar local
+  alheio pela rota dele (404, sem confirmar existência).
+- **Não muda o dono, não muda o status de aprovação** (aprovado segue
+  no ar, `pending` segue na fila, recusado/suspenso idem) e **não gera
+  aviso** de local novo nem de decisão para o dono. Fica **auditoria
+  no log** estruturado (admin id/e-mail, local id/nome, dono id,
+  quando, status inalterado).
+- **Galeria incluída**, espelhando as rotas do dono:
+  `POST /admin-api/places/{id}/photos` (multipart `files`),
+  `DELETE .../photos/{photoId}`, `PUT .../photos/order` e o atalho
+  legado de capa `POST`/`DELETE .../photo` — mesmas regras (até 8
+  fotos, JPEG/PNG/WebP até 5 MB, tudo-ou-nada) e auditoria no log.
+  Respostas no DTO da administração (`AdminPlaceResponse`, com o
+  local completo aninhado em `place` + dono).
+- **Fora do escopo**: cardápio/serviços, cupons, eventos, câmeras e
+  reservas de terceiros continuam só do dono; a administração edita
+  os dados do local e a galeria.
+
+Preserve seu `appsettings.Development.json`, `wwwroot/uploads`,
+`.gitignore` e `render.yaml` ao substituir a pasta; commit/push nos
+dois repositórios (sem migration para rodar). Teste no ar: no painel
+`/admin` aba **Locais**, botão **Editar** num local de outro dono,
+alterar e salvar — volta à lista com toast, dono e status intactos.

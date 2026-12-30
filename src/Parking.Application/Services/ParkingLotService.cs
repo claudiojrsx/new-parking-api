@@ -141,7 +141,23 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
         CancellationToken cancellationToken = default)
     {
         var parkingLot = await GetOwnedOrThrowAsync(ownerId, id, cancellationToken);
+        return await UpdateLotAsync(parkingLot, request, cancellationToken);
+    }
 
+    /// <summary>
+    /// Núcleo da edição, compartilhado pelo dono (PUT /parking-lots/{id},
+    /// só o próprio local) e pela administração (PUT
+    /// /admin-api/places/{id}, qualquer local — quem garante o admin é o
+    /// AdminService antes de chamar). Mesmas validações e regras nos
+    /// dois caminhos: tipo imutável, comodidades por tipo, horários,
+    /// preço/vagas desconhecidos preservados como vieram. Não mexe em
+    /// dono nem em status de aprovação e não gera aviso de local novo.
+    /// O local precisa vir rastreado com PriceTable/Availability/
+    /// WeeklyHours/Photos carregados (GetByIdAsync/GetForAdminAsync).
+    /// </summary>
+    internal async Task<ParkingLotResponse> UpdateLotAsync(ParkingLot parkingLot,
+        UpsertParkingLotRequest request, CancellationToken cancellationToken = default)
+    {
         // Tudo é validado antes de tocar no registro rastreado.
         var requestedType = ParsePlaceType(request.Type);
         if (requestedType is { } type && type != parkingLot.Type)
@@ -346,6 +362,13 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
         IReadOnlyList<PhotoUpload> files, CancellationToken cancellationToken = default)
     {
         var parkingLot = await GetOwnedOrThrowAsync(ownerId, id, cancellationToken);
+        return await UploadPhotosForLotAsync(parkingLot, files, cancellationToken);
+    }
+
+    /// <summary>Núcleo do upload de fotos (dono e administração — ver <see cref="UpdateLotAsync"/>).</summary>
+    internal async Task<ParkingLotResponse> UploadPhotosForLotAsync(ParkingLot parkingLot,
+        IReadOnlyList<PhotoUpload> files, CancellationToken cancellationToken = default)
+    {
 
         if (files.Count == 0)
             throw new ValidationException("Selecione ao menos uma foto para enviar (campo \"files\").");
@@ -411,6 +434,13 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
         CancellationToken cancellationToken = default)
     {
         var parkingLot = await GetOwnedOrThrowAsync(ownerId, id, cancellationToken);
+        return await DeletePhotoForLotAsync(parkingLot, photoId, cancellationToken);
+    }
+
+    /// <summary>Núcleo da remoção de foto (dono e administração).</summary>
+    internal async Task<ParkingLotResponse> DeletePhotoForLotAsync(ParkingLot parkingLot,
+        Guid photoId, CancellationToken cancellationToken = default)
+    {
 
         var photo = parkingLot.Photos.FirstOrDefault(p => p.Id == photoId)
             ?? throw new NotFoundException("Foto não encontrada.");
@@ -435,6 +465,13 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
         IReadOnlyList<Guid> photoIds, CancellationToken cancellationToken = default)
     {
         var parkingLot = await GetOwnedOrThrowAsync(ownerId, id, cancellationToken);
+        return await ReorderPhotosForLotAsync(parkingLot, photoIds, cancellationToken);
+    }
+
+    /// <summary>Núcleo da reordenação da galeria (dono e administração).</summary>
+    internal async Task<ParkingLotResponse> ReorderPhotosForLotAsync(ParkingLot parkingLot,
+        IReadOnlyList<Guid> photoIds, CancellationToken cancellationToken = default)
+    {
         IncorporateLegacyCover(parkingLot);
 
         var byId = parkingLot.Photos.ToDictionary(p => p.Id);
@@ -465,6 +502,15 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
         CancellationToken cancellationToken = default)
     {
         var parkingLot = await GetOwnedOrThrowAsync(ownerId, id, cancellationToken);
+        return await UploadPhotoForLotAsync(parkingLot, content, fileName,
+            contentType, length, cancellationToken);
+    }
+
+    /// <summary>Núcleo do atalho legado de capa (dono e administração).</summary>
+    internal async Task<ParkingLotResponse> UploadPhotoForLotAsync(ParkingLot parkingLot,
+        Stream content, string? fileName, string? contentType, long length,
+        CancellationToken cancellationToken = default)
+    {
 
         var (buffered, extension) = await ValidatePhotoAsync(
             new PhotoUpload(content, fileName, contentType, length), cancellationToken);
@@ -512,6 +558,13 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
         CancellationToken cancellationToken = default)
     {
         var parkingLot = await GetOwnedOrThrowAsync(ownerId, id, cancellationToken);
+        return await RemovePhotoForLotAsync(parkingLot, cancellationToken);
+    }
+
+    /// <summary>Núcleo da remoção da capa legada (dono e administração).</summary>
+    internal async Task<ParkingLotResponse> RemovePhotoForLotAsync(ParkingLot parkingLot,
+        CancellationToken cancellationToken = default)
+    {
         IncorporateLegacyCover(parkingLot);
 
         var cover = parkingLot.Photos.OrderBy(p => p.SortOrder).FirstOrDefault();

@@ -38,6 +38,93 @@ public class AdminController(AdminService adminService) : ControllerBase
         CancellationToken cancellationToken) =>
         Ok(await adminService.GetPlaceAsync(AdminId, id, cancellationToken));
 
+    /// <summary>
+    /// Edita qualquer local como administração: mesmo payload e
+    /// mesmas validações do PUT /parking-lots/{id} do dono (tipo
+    /// imutável, comodidades por tipo, horários). Não muda o dono
+    /// nem o status de aprovação e fica auditoria no log. Só admin
+    /// (403; anônimo 401). Cardápio/cupons/eventos/câmeras/reservas
+    /// de terceiros ficam fora — só dados do local e galeria.
+    /// </summary>
+    [HttpPut("places/{id:guid}")]
+    [ProducesResponseType(typeof(AdminPlaceResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<AdminPlaceResponse>> UpdatePlace(Guid id,
+        UpsertParkingLotRequest request, CancellationToken cancellationToken) =>
+        Ok(await adminService.UpdatePlaceAsync(AdminId, id, request, cancellationToken));
+
+    /// <summary>
+    /// Adiciona fotos à galeria de qualquer local (admin; multipart,
+    /// campo "files"; mesmas regras do dono: até 8, JPEG/PNG/WebP
+    /// até 5 MB). Devolve o local na visão da administração.
+    /// </summary>
+    [HttpPost("places/{id:guid}/photos")]
+    [Consumes("multipart/form-data")]
+    [RequestSizeLimit(42 * 1024 * 1024)]
+    public async Task<ActionResult<AdminPlaceResponse>> UploadPlacePhotos(Guid id,
+        List<IFormFile>? files, CancellationToken cancellationToken)
+    {
+        if (files is null || files.Count == 0)
+            throw new Parking.Application.Common.ValidationException(
+                "Selecione ao menos uma foto para enviar (campo \"files\").");
+        var uploads = new List<ParkingLotService.PhotoUpload>();
+        var streams = new List<Stream>();
+        try
+        {
+            foreach (var file in files)
+            {
+                var stream = file.OpenReadStream();
+                streams.Add(stream);
+                uploads.Add(new ParkingLotService.PhotoUpload(
+                    stream, file.FileName, file.ContentType, file.Length));
+            }
+            return Ok(await adminService.UploadPlacePhotosAsync(
+                AdminId, id, uploads, cancellationToken));
+        }
+        finally
+        {
+            foreach (var stream in streams)
+                await stream.DisposeAsync();
+        }
+    }
+
+    /// <summary>Remove uma foto da galeria de qualquer local (admin).</summary>
+    [HttpDelete("places/{id:guid}/photos/{photoId:guid}")]
+    public async Task<ActionResult<AdminPlaceResponse>> DeletePlacePhoto(Guid id,
+        Guid photoId, CancellationToken cancellationToken) =>
+        Ok(await adminService.DeletePlacePhotoAsync(
+            AdminId, id, photoId, cancellationToken));
+
+    /// <summary>Reordena a galeria de qualquer local (admin; primeira = capa).</summary>
+    [HttpPut("places/{id:guid}/photos/order")]
+    public async Task<ActionResult<AdminPlaceResponse>> ReorderPlacePhotos(Guid id,
+        ReorderPhotosRequest request, CancellationToken cancellationToken) =>
+        Ok(await adminService.ReorderPlacePhotosAsync(
+            AdminId, id, request.PhotoIds ?? [], cancellationToken));
+
+    /// <summary>Atalho legado de capa em qualquer local (admin; multipart, campo "file").</summary>
+    [HttpPost("places/{id:guid}/photo")]
+    [Consumes("multipart/form-data")]
+    [RequestSizeLimit(6 * 1024 * 1024)]
+    public async Task<ActionResult<AdminPlaceResponse>> UploadPlacePhoto(Guid id,
+        IFormFile? file, CancellationToken cancellationToken)
+    {
+        if (file is null)
+            throw new Parking.Application.Common.ValidationException(
+                "Selecione uma foto para enviar (campo \"file\").");
+        await using var content = file.OpenReadStream();
+        return Ok(await adminService.UploadPlacePhotoAsync(AdminId, id, content,
+            file.FileName, file.ContentType, file.Length, cancellationToken));
+    }
+
+    /// <summary>Atalho legado de capa em qualquer local (admin): remove a capa.</summary>
+    [HttpDelete("places/{id:guid}/photo")]
+    public async Task<ActionResult<AdminPlaceResponse>> RemovePlacePhoto(Guid id,
+        CancellationToken cancellationToken) =>
+        Ok(await adminService.RemovePlacePhotoAsync(AdminId, id, cancellationToken));
+
     [HttpPost("places/{id:guid}/approve")]
     public async Task<ActionResult<AdminPlaceResponse>> Approve(Guid id,
         CancellationToken cancellationToken) =>

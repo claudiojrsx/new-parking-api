@@ -8,6 +8,7 @@ namespace Parking.Application.Services;
 
 /// <summary>
 /// Administração da Maré (/admin-api): fila de aprovação de locais,
+/// edição de qualquer local (dados + galeria, com auditoria),
 /// suspensão/reativação, fila de solicitações de acesso de dono,
 /// usuários e bloqueio. Quem é admin vem só da configuração do servidor
 /// (<see cref="AdminOptions"/>, seção Admin do appsettings / variáveis
@@ -168,6 +169,107 @@ public class AdminService(
             reactivated: true);
         return await ToAdminPlaceAsync(lot, cancellationToken);
     }
+
+    /// <summary>
+    /// Edita qualquer local como administração (PUT
+    /// /admin-api/places/{id}): mesmo payload e mesmas validações da
+    /// edição do dono (tipo imutável, comodidades por tipo, horários,
+    /// preço/vagas desconhecidos), reaproveitando o núcleo do
+    /// ParkingLotService. Não muda o dono, não muda o status de
+    /// aprovação (aprovado continua no ar, pending continua na fila) e
+    /// não gera aviso de local novo nem de decisão. Fica auditoria no
+    /// log (admin, local, dono, quando). Cardápio, cupons, eventos,
+    /// câmeras e reservas de terceiros não são editáveis por aqui —
+    /// só os dados do local e a galeria de fotos.
+    /// </summary>
+    public async Task<AdminPlaceResponse> UpdatePlaceAsync(Guid adminId, Guid id,
+        UpsertParkingLotRequest request, CancellationToken cancellationToken = default)
+    {
+        var admin = await RequireAdminAsync(adminId, cancellationToken);
+        var lot = await GetPlaceOrThrowAsync(id, cancellationToken);
+        var ownerId = lot.OwnerId;
+        var approvalStatus = lot.ApprovalStatus;
+        await parkingLotService.UpdateLotAsync(lot, request, cancellationToken);
+        logger.LogInformation(
+            "Local editado pela administração: admin {AdminId} " +
+            "({AdminEmail}) editou o local {PlaceId} ({PlaceName}) do " +
+            "dono {OwnerId} em {ChangedAtUtc:O}; dono e status de " +
+            "aprovação ({ApprovalStatus}) inalterados.",
+            admin.Id, admin.Email, lot.Id, lot.Name, ownerId, NowUtc(),
+            approvalStatus);
+        return await ToAdminPlaceAsync(lot, cancellationToken);
+    }
+
+    /// <summary>
+    /// Galeria de qualquer local como administração: adiciona fotos
+    /// (POST /admin-api/places/{id}/photos), mesmas regras do dono
+    /// (até 8, JPEG/PNG/WebP de até 5 MB, tudo-ou-nada). Auditoria
+    /// no log como na edição.
+    /// </summary>
+    public async Task<AdminPlaceResponse> UploadPlacePhotosAsync(Guid adminId, Guid id,
+        IReadOnlyList<ParkingLotService.PhotoUpload> files,
+        CancellationToken cancellationToken = default)
+    {
+        var admin = await RequireAdminAsync(adminId, cancellationToken);
+        var lot = await GetPlaceOrThrowAsync(id, cancellationToken);
+        await parkingLotService.UploadPhotosForLotAsync(lot, files, cancellationToken);
+        LogAdminPhotoChange(admin, lot, "adicionou fotos à galeria de");
+        return await ToAdminPlaceAsync(lot, cancellationToken);
+    }
+
+    /// <summary>Remove uma foto da galeria de qualquer local (admin).</summary>
+    public async Task<AdminPlaceResponse> DeletePlacePhotoAsync(Guid adminId, Guid id,
+        Guid photoId, CancellationToken cancellationToken = default)
+    {
+        var admin = await RequireAdminAsync(adminId, cancellationToken);
+        var lot = await GetPlaceOrThrowAsync(id, cancellationToken);
+        await parkingLotService.DeletePhotoForLotAsync(lot, photoId, cancellationToken);
+        LogAdminPhotoChange(admin, lot, "removeu uma foto da galeria de");
+        return await ToAdminPlaceAsync(lot, cancellationToken);
+    }
+
+    /// <summary>Reordena a galeria de qualquer local (admin; primeira = capa).</summary>
+    public async Task<AdminPlaceResponse> ReorderPlacePhotosAsync(Guid adminId, Guid id,
+        IReadOnlyList<Guid> photoIds, CancellationToken cancellationToken = default)
+    {
+        var admin = await RequireAdminAsync(adminId, cancellationToken);
+        var lot = await GetPlaceOrThrowAsync(id, cancellationToken);
+        await parkingLotService.ReorderPhotosForLotAsync(lot, photoIds, cancellationToken);
+        LogAdminPhotoChange(admin, lot, "reordenou a galeria de");
+        return await ToAdminPlaceAsync(lot, cancellationToken);
+    }
+
+    /// <summary>Atalho legado de capa em qualquer local (admin): envia/substitui a capa.</summary>
+    public async Task<AdminPlaceResponse> UploadPlacePhotoAsync(Guid adminId, Guid id,
+        Stream content, string? fileName, string? contentType, long length,
+        CancellationToken cancellationToken = default)
+    {
+        var admin = await RequireAdminAsync(adminId, cancellationToken);
+        var lot = await GetPlaceOrThrowAsync(id, cancellationToken);
+        await parkingLotService.UploadPhotoForLotAsync(lot, content, fileName,
+            contentType, length, cancellationToken);
+        LogAdminPhotoChange(admin, lot, "trocou a foto de capa de");
+        return await ToAdminPlaceAsync(lot, cancellationToken);
+    }
+
+    /// <summary>Atalho legado de capa em qualquer local (admin): remove a capa.</summary>
+    public async Task<AdminPlaceResponse> RemovePlacePhotoAsync(Guid adminId, Guid id,
+        CancellationToken cancellationToken = default)
+    {
+        var admin = await RequireAdminAsync(adminId, cancellationToken);
+        var lot = await GetPlaceOrThrowAsync(id, cancellationToken);
+        await parkingLotService.RemovePhotoForLotAsync(lot, cancellationToken);
+        LogAdminPhotoChange(admin, lot, "removeu a foto de capa de");
+        return await ToAdminPlaceAsync(lot, cancellationToken);
+    }
+
+    private void LogAdminPhotoChange(User admin, ParkingLot lot, string action) =>
+        logger.LogInformation(
+            "Galeria editada pela administração: admin {AdminId} " +
+            "({AdminEmail}) {Action} o local {PlaceId} ({PlaceName}) " +
+            "do dono {OwnerId} em {ChangedAtUtc:O}.",
+            admin.Id, admin.Email, action, lot.Id, lot.Name, lot.OwnerId,
+            NowUtc());
 
     /// <summary>
     /// "Aprovar todos" da fila de locais (POST
