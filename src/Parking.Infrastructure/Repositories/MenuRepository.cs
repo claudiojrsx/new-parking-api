@@ -11,6 +11,10 @@ public class MenuRepository(ParkingDbContext db) : IMenuRepository
         CancellationToken cancellationToken = default) =>
         await db.MenuCategories
             .Include(c => c.Items.OrderBy(item => item.SortOrder))
+                .ThenInclude(item => item.OptionGroups
+                    .OrderBy(group => group.SortOrder))
+                    .ThenInclude(group => group.Options
+                        .OrderBy(option => option.SortOrder))
             .Where(c => c.ParkingLotId == parkingLotId)
             .OrderBy(c => c.SortOrder)
             .ToListAsync(cancellationToken);
@@ -43,6 +47,18 @@ public class MenuRepository(ParkingDbContext db) : IMenuRepository
 
     public void RemoveItem(MenuItem item) =>
         db.MenuItems.Remove(item);
+
+    public void AddOptionGroup(MenuItemOptionGroup group) =>
+        db.MenuItemOptionGroups.Add(group);
+
+    public void RemoveOptionGroup(MenuItemOptionGroup group) =>
+        db.MenuItemOptionGroups.Remove(group);
+
+    public void AddOption(MenuItemOption option) =>
+        db.MenuItemOptions.Add(option);
+
+    public void RemoveOption(MenuItemOption option) =>
+        db.MenuItemOptions.Remove(option);
 
     public Task SaveChangesAsync(CancellationToken cancellationToken = default) =>
         db.SaveChangesAsync(cancellationToken);

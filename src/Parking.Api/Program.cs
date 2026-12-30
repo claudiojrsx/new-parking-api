@@ -315,8 +315,10 @@ if (seedRequested)
     Console.WriteLine(result.MenuOrderTablesCreated > 0
         ? $"Comanda digital de exemplo ligada: {result.MenuOrderTablesCreated} mesa(s) " +
           $"no primeiro quiosque de exemplo, código de demonstração " +
-          $"{DemoDataSeeder.DemoMenuOrderCode} (só Development; só onde ainda " +
-          "não havia mesa nenhuma, sem pedido fictício)."
+          $"{DemoDataSeeder.DemoMenuOrderCode}, Pix fictício optional " +
+          $"{DemoDataSeeder.DemoPixKey}, item com Tamanho/Adicionais e " +
+          "outro com estoque finito (só Development; só onde ainda não " +
+          "havia mesa nenhuma, sem pedido fictício)."
         : "Comanda digital de exemplo: o quiosque de exemplo já tinha mesas, nada foi criado de novo.");
     Console.WriteLine($"Para editar os exemplos, entre no front com {DemoDataSeeder.DemoEmail} / {DemoDataSeeder.DemoPassword} " +
                       "(conta de demonstração local — apague ou troque a senha antes de qualquer uso real).");

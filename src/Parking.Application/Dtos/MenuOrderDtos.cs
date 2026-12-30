@@ -1,8 +1,10 @@
 namespace Parking.Application.Dtos;
 
 /// <summary>
-/// Comanda digital (pedido pelo cardápio com validação no local), v1 sem
-/// pagamento online. Tipos com comida: beachKiosk, bar, pizzeria, cafe
+/// Comanda digital (pedido pelo cardápio com validação no local), com
+/// adicionais por item, estoque finito opcional, Pix MANUAL sem PSP
+/// (copia-e-cola do dono, confirmação manual) e divisão da conta.
+/// Tipos com comida: beachKiosk, bar, pizzeria, cafe
 /// e iceCreamShop. Recurso Pro/Multi do dono
 /// (planFeatures.menuOrdering): ligar/configurar/aceitar exige Pro;
 /// desligar, listar e concluir pedido em aberto é sempre permitido.
@@ -18,19 +20,43 @@ namespace Parking.Application.Dtos;
 /// gerado (o código em si NUNCA volta nesta resposta) e
 /// codeExpiresAtUtc é quando o código atual expira (null = não expira
 /// ou ainda não há código).
+///
+/// Pix manual: pixMode "off" (padrão, só pagar no local), "optional"
+/// (cliente escolhe) ou "required" (só Pix). A chave NUNCA volta
+/// inteira: hasPixKey + pixKeyMasked (ex. "cl***@g***.com",
+/// "+55 ** *****-0115"); pixReceiverName/pixReceiverCity voltam como
+/// salvos (null = não configurados). No PUT: pixMode/pixReceiverName/
+/// pixReceiverCity omitidos preservam (string vazia limpa nome/cidade);
+/// pixKey omitida preserva, string vazia ou clearPixKey true apaga a
+/// chave (os dois juntos com chave nova é 400). Ligar optional/
+/// required exige chave válida + nome + cidade — sem isso, 400. A
+/// chave é validada por formato (e-mail, telefone +55, CPF, CNPJ ou
+/// aleatória/UUID; validação leve, ver PixKey). Desligar o Pix (off)
+/// não apaga a chave. Configurar Pix ligado exige Pro; desligar/
+/// limpar é sempre permitido.
 /// </summary>
 public record MenuOrderSettingsResponse(
     bool Enabled,
     string ValidationMode,
     int? CodeValidHours,
     bool HasCode,
-    DateTime? CodeExpiresAtUtc);
+    DateTime? CodeExpiresAtUtc,
+    string PixMode,
+    bool HasPixKey,
+    string? PixKeyMasked,
+    string? PixReceiverName,
+    string? PixReceiverCity);
 
 /// <summary>PUT da configuração da comanda (ver MenuOrderSettingsResponse).</summary>
 public record UpdateMenuOrderSettingsRequest(
     bool? Enabled,
     string? ValidationMode,
-    int? CodeValidHours = null);
+    int? CodeValidHours = null,
+    string? PixMode = null,
+    string? PixKey = null,
+    bool? ClearPixKey = null,
+    string? PixReceiverName = null,
+    string? PixReceiverCity = null);
 
 /// <summary>
 /// Resposta de gerar/trocar o código curto do local (POST
@@ -97,14 +123,18 @@ public record MenuOrderTableTokenResponse(
 /// false: "disabled" (dono desligou), "plan" (recurso fora do plano do
 /// dono) ou "noMenu" (sem item disponível com preço); null quando
 /// enabled. tablesEnabled diz se o QR de mesa é uma forma de validação
-/// valendo agora (modo permite e há mesa ativa). Nunca vaza código nem
-/// token. Local inexistente/inativo/não aprovado ou sem comida: 404.
+/// valendo agora (modo permite e há mesa ativa). pixMode é o modo Pix
+/// configurado ("off" | "optional" | "required") para a tela oferecer
+/// a escolha certa — a chave nunca aparece aqui. Nunca vaza código
+/// nem token. Local inexistente/inativo/não aprovado ou sem comida:
+/// 404.
 /// </summary>
 public record PublicMenuOrderingResponse(
     bool Enabled,
     string ValidationMode,
     string? UnavailableReason,
-    bool TablesEnabled);
+    bool TablesEnabled,
+    string PixMode);
 
 /// <summary>
 /// Validar que está no local (POST
@@ -130,38 +160,87 @@ public record MenuOrderingValidationResponse(
     string? TableName);
 
 /// <summary>
-/// Linha do pedido: item do cardápio, quantidade (1–20) e observação
-/// opcional (até 200 caracteres, ex.: "sem cebola").
+/// Linha do pedido: item do cardápio, quantidade (1–20), observação
+/// opcional (até 200 caracteres, ex.: "sem cebola") e optionIds, os
+/// adicionais escolhidos (ids das opções dos grupos DESTE item; sem
+/// repetir). O servidor confere grupo a grupo: obrigatório/min/max,
+/// opção de outro item ou esgotada é 400. O preço unitário da linha é
+/// preço base + soma dos priceDelta escolhidos. Item sem grupo nenhum
+/// pede como sempre, sem optionIds.
 /// </summary>
 public record CreateMenuOrderItemRequest(
     Guid? MenuItemId,
     int? Quantity,
-    string? Note);
+    string? Note,
+    IReadOnlyList<Guid>? OptionIds = null);
 
 /// <summary>
 /// Fazer o pedido (POST /public/parking-lots/{id}/menu-orders, logado e
 /// com validação vigente no local): items de 1 a 30 linhas (quantidade
 /// total até 100), note geral opcional até 300 caracteres. Só entra
-/// item disponível com preço maior que zero — item "consultar" (preço
-/// 0) é recusado com erro claro, para acertar com o atendente. Nome e
-/// preço são congelados no pedido (snapshot). Sem validação válida, o
+/// item disponível, com estoque (quando finito) e preço maior que
+/// zero — item "consultar" (preço 0) e esgotado são recusados com
+/// erro claro. Nome, preço e adicionais são congelados no pedido
+/// (snapshot) e o estoque baixa na criação. Sem validação válida, o
 /// pedido é recusado.
+///
+/// paymentChoice: "pix" ou "payAtPlace", conforme o pixMode do local —
+/// off: só payAtPlace (pedir pix é 400); required: pix é obrigatório
+/// (omitir ou payAtPlace é 400); optional: cliente escolhe, omitido
+/// assume payAtPlace. Pedido Pix nasce com pixPayload (copia-e-cola)
+/// e pixTxId na resposta.
 /// </summary>
 public record CreateMenuOrderRequest(
     IReadOnlyList<CreateMenuOrderItemRequest>? Items,
-    string? Note);
+    string? Note,
+    string? PaymentChoice = null);
+
+/// <summary>
+/// Dividir a conta (POST /me/menu-orders/{id}/split): people de 2 a
+/// 20. As partes somam o total exato em centavos (resto nos
+/// primeiros) e cada uma ganha Pix próprio se o Pix estiver
+/// configurado (senão pixPayload null, acerto no local). Recriar
+/// substitui as partes ainda não pagas; se alguma parte já foi avisada
+/// ou paga, recriar é 400. Pedido cancelado/recusado ou já pago por
+/// inteiro não divide. Não exige o pedido ser Pix.
+/// </summary>
+public record SplitMenuOrderRequest(int? People);
 
 /// <summary>Recusar/cancelar pedido pelo dono: reason (obrigatório ao recusar).</summary>
 public record MenuOrderReasonRequest(string? Reason);
 
-/// <summary>Linha do pedido já feito, com snapshot de nome/preço.</summary>
+/// <summary>Adicional da linha, congelado no pedido (snapshot).</summary>
+public record MenuOrderItemOptionResponse(
+    Guid OptionId,
+    string GroupName,
+    string OptionName,
+    decimal PriceDelta);
+
+/// <summary>
+/// Linha do pedido já feito, com snapshot de nome/preço (unitPrice já
+/// inclui os adicionais) e options escolhidas (vazio = sem adicional).
+/// </summary>
 public record MenuOrderItemResponse(
     Guid MenuItemId,
     string Name,
     decimal UnitPrice,
     int Quantity,
     string? Note,
-    decimal LineTotal);
+    decimal LineTotal,
+    IReadOnlyList<MenuOrderItemOptionResponse> Options);
+
+/// <summary>
+/// Parte da divisão da conta: index começa em 1, amount em centavos
+/// exatos, paymentStatus próprio e Pix próprio quando configurado
+/// (pixPayload/pixTxId null = acerto no local).
+/// </summary>
+public record MenuOrderSplitPartResponse(
+    Guid Id,
+    int Index,
+    decimal Amount,
+    string PaymentStatus,
+    string? PixPayload,
+    string? PixTxId);
 
 /// <summary>
 /// Pedido da comanda. status: received → accepted → ready → delivered,
@@ -169,6 +248,18 @@ public record MenuOrderItemResponse(
 /// código/reserva). rejectionReason traz o motivo da recusa (ou do
 /// cancelamento pelo dono). customerName só vem na área do dono; na
 /// lista do cliente vem null.
+///
+/// Pagamento: paymentMethod "pix" | "payAtPlace"; paymentStatus
+/// "unpaid" | "awaitingConfirmation" (cliente avisou que pagou o Pix)
+/// | "paid" (dono confirmou) | "refundedManual" (dono marcou estorno
+/// feito por fora). pixPayload é o copia-e-cola do pedido inteiro
+/// (null se não é Pix), gerado do snapshot — trocar a chave do local
+/// não muda pedido aberto; pixTxId é o identificador dele.
+/// splitPeople/splitParts: divisão da conta (null/vazio = sem
+/// divisão); com divisão, paymentStatus é derivado das partes.
+/// refundPending true = pedido cancelado/recusado com pagamento
+/// avisado/confirmado esperando o dono estornar por fora e marcar
+/// (POST .../payment/refund-manual).
 /// </summary>
 public record MenuOrderResponse(
     Guid Id,
@@ -182,7 +273,14 @@ public record MenuOrderResponse(
     string? RejectionReason,
     DateTime CreatedAtUtc,
     DateTime UpdatedAtUtc,
-    string? CustomerName);
+    string? CustomerName,
+    string PaymentStatus,
+    string PaymentMethod,
+    string? PixPayload,
+    string? PixTxId,
+    int? SplitPeople,
+    IReadOnlyList<MenuOrderSplitPartResponse> SplitParts,
+    bool RefundPending);
 
 /// <summary>Lista de pedidos (fila/histórico do dono ou pedidos do cliente).</summary>
 public record MenuOrderListResponse(

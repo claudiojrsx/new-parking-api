@@ -22,12 +22,20 @@ public record MenuCategoryResponse(
 /// <summary>
 /// Item do cardápio. <paramref name="Price"/> 0 significa "consultar"
 /// (preço variável, ex.: peixe do dia por peso) — mostrar "consultar"
-/// em vez de R$ 0,00. <paramref name="IsAvailable"/> false = esgotado
-/// (continua visível). <paramref name="PhotoUrl"/> é a URL pública da
-/// foto (relativa /uploads/... no Local, absoluta do bucket no S3);
-/// null = sem foto. <paramref name="DurationMinutes"/> é a duração do
-/// serviço (5–480, padrão 30) — no estúdio de beleza é o tempo que o
-/// agendamento ocupa na agenda; nos demais tipos é só informação.
+/// em vez de R$ 0,00. <paramref name="IsAvailable"/> é a chave do dono
+/// (false = ele marcou esgotado); <paramref name="IsSoldOut"/> é o
+/// esgotado de verdade para o cliente: dono desligou OU estoque
+/// finito zerou. <paramref name="StockQuantity"/> null = estoque
+/// ilimitado; número = quantos restam (a comanda baixa ao pedir).
+/// <paramref name="OptionGroups"/> são os adicionais DO ITEM (tamanho
+/// = grupo obrigatório com deltas; o preço base é o do menor tamanho)
+/// — no cardápio público só vêm opções disponíveis; no do dono vêm
+/// todas, com isAvailable de cada uma. <paramref name="PhotoUrl"/> é a
+/// URL pública da foto (relativa /uploads/... no Local, absoluta do
+/// bucket no S3); null = sem foto. <paramref name="DurationMinutes"/>
+/// é a duração do serviço (5–480, padrão 30) — no estúdio de beleza é
+/// o tempo que o agendamento ocupa na agenda; nos demais tipos é só
+/// informação.
 /// </summary>
 public record MenuItemResponse(
     Guid Id,
@@ -39,7 +47,99 @@ public record MenuItemResponse(
     bool IsFeatured,
     int SortOrder,
     string? PhotoUrl,
-    int DurationMinutes);
+    int DurationMinutes,
+    int? StockQuantity,
+    bool IsSoldOut,
+    IReadOnlyList<MenuItemOptionGroupResponse> OptionGroups);
+
+/// <summary>
+/// Grupo de adicionais de um item: required + minSelections/
+/// maxSelections dizem quantas opções o cliente escolhe (tamanho:
+/// required, min 1, max 1). options ordenadas por sortOrder.
+/// </summary>
+public record MenuItemOptionGroupResponse(
+    Guid Id,
+    string Name,
+    bool Required,
+    int MinSelections,
+    int MaxSelections,
+    int SortOrder,
+    IReadOnlyList<MenuItemOptionResponse> Options);
+
+/// <summary>
+/// Opção de um grupo: priceDelta SOMA ao preço base do item (≥ 0).
+/// isAvailable false = opção esgotada (no público ela nem aparece;
+/// no editor do dono aparece para voltar depois).
+/// </summary>
+public record MenuItemOptionResponse(
+    Guid Id,
+    string Name,
+    decimal PriceDelta,
+    bool IsAvailable,
+    int SortOrder);
+
+/// <summary>
+/// Criar grupo de adicionais num item (POST
+/// /parking-lots/{id}/menu/items/{itemId}/option-groups): name de 1 a
+/// 80; required omitido assume false; minSelections omitido assume 1
+/// se required, senão 0; maxSelections omitido assume 1. Grupo
+/// obrigatório exige minSelections ≥ 1; maxSelections ≥ minSelections.
+/// Teto de 10 grupos por item. O grupo entra no fim.
+/// </summary>
+public record CreateMenuItemOptionGroupRequest(
+    string? Name,
+    bool? Required,
+    int? MinSelections,
+    int? MaxSelections);
+
+/// <summary>
+/// Editar grupo (PUT .../option-groups/{groupId}): omitido preserva;
+/// sortOrder reposiciona entre os grupos do item (0 = primeiro).
+/// Devolve o grupo atualizado, com as opções.
+/// </summary>
+public record UpdateMenuItemOptionGroupRequest(
+    string? Name,
+    bool? Required,
+    int? MinSelections,
+    int? MaxSelections,
+    int? SortOrder);
+
+/// <summary>
+/// Nova ordem dos grupos de um item: groupIds com os ids de TODOS os
+/// grupos dele, na ordem desejada. Devolve o item atualizado.
+/// </summary>
+public record ReorderMenuItemOptionGroupsRequest(
+    IReadOnlyList<Guid>? GroupIds);
+
+/// <summary>
+/// Criar opção num grupo (POST .../option-groups/{groupId}/options):
+/// name de 1 a 80; priceDelta obrigatório, ≥ 0, até 9999.99 com 2
+/// casas (soma ao preço base; 0 = incluso, ex. tamanho P);
+/// isAvailable omitido assume true. Teto de 50 opções por grupo. A
+/// opção entra no fim do grupo.
+/// </summary>
+public record CreateMenuItemOptionRequest(
+    string? Name,
+    decimal? PriceDelta,
+    bool? IsAvailable);
+
+/// <summary>
+/// Editar opção (PUT .../options/{optionId}): omitido preserva;
+/// sortOrder reposiciona dentro do grupo (0 = primeira). Devolve a
+/// opção atualizada.
+/// </summary>
+public record UpdateMenuItemOptionRequest(
+    string? Name,
+    decimal? PriceDelta,
+    bool? IsAvailable,
+    int? SortOrder);
+
+/// <summary>
+/// Nova ordem das opções de um grupo: optionIds com os ids de TODAS
+/// as opções dele, na ordem desejada. Devolve o grupo atualizado.
+/// </summary>
+public record ReorderMenuItemOptionsRequest(
+    IReadOnlyList<Guid>? OptionIds);
 
 /// <summary>Criar/renomear categoria: nome de 2 a 80 caracteres (aparado).</summary>
 public record UpsertMenuCategoryRequest(string? Name);
@@ -55,7 +155,9 @@ public record ReorderMenuCategoriesRequest(IReadOnlyList<Guid>? CategoryIds);
 /// opcional até 300 (vazia vira null); price de 0 a 9999.99 com no
 /// máximo 2 casas decimais — <b>0 = "consultar"</b> (preço variável).
 /// isAvailable omitido assume true; isFeatured omitido assume false;
-/// durationMinutes omitido assume 30 (válido: 5–480).
+/// durationMinutes omitido assume 30 (válido: 5–480); stockQuantity
+/// omitido/null = estoque ilimitado, número (0–100000) = estoque
+/// finito da comanda (0 já nasce esgotado).
 /// O item entra no fim da categoria.
 /// </summary>
 public record CreateMenuItemRequest(
@@ -64,7 +166,8 @@ public record CreateMenuItemRequest(
     decimal? Price,
     bool? IsAvailable,
     bool? IsFeatured,
-    int? DurationMinutes = null);
+    int? DurationMinutes = null,
+    int? StockQuantity = null);
 
 /// <summary>
 /// Editar item (PUT, substitui os campos). <paramref name="CategoryId"/>
@@ -77,6 +180,9 @@ public record CreateMenuItemRequest(
 /// isAvailable omitido assume true; isFeatured omitido assume false —
 /// para alternar só um dos dois, use os PATCH de availability/featured.
 /// durationMinutes omitido PRESERVA a duração atual (válido: 5–480).
+/// Estoque: stockQuantity omitido PRESERVA o atual; número
+/// define/repõe (0–100000); clearStockQuantity true volta para
+/// ilimitado (mandar os dois é 400).
 /// </summary>
 public record UpdateMenuItemRequest(
     Guid? CategoryId,
@@ -86,7 +192,9 @@ public record UpdateMenuItemRequest(
     bool? IsAvailable,
     bool? IsFeatured,
     int? SortOrder,
-    int? DurationMinutes = null);
+    int? DurationMinutes = null,
+    int? StockQuantity = null,
+    bool? ClearStockQuantity = null);
 
 /// <summary>
 /// Nova ordem dos itens de uma categoria: ids de TODOS os itens dela,

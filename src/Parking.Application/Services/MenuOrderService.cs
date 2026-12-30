@@ -54,8 +54,9 @@ public class MenuOrderAttemptLimiter(TimeProvider timeProvider)
 
 /// <summary>
 /// Comanda digital: pedido pelo cardápio com validação de presença no
-/// local, v1 sem pagamento online (o acerto é no balcão, como comanda
-/// de papel). Só tipos com comida (quiosque, bar, pizzaria, café e
+/// local, adicionais por item, estoque finito opcional, Pix MANUAL
+/// sem PSP e divisão da conta. Só tipos com comida (quiosque, bar,
+/// pizzaria, café e
 /// sorveteria); estacionamento e estúdio de beleza ficam fora — na
 /// área do dono é 400 em português, no público é 404, como o cardápio.
 ///
@@ -81,12 +82,30 @@ public class MenuOrderAttemptLimiter(TimeProvider timeProvider)
 ///
 /// Pedido: itens disponíveis do cardápio com preço maior que zero
 /// (item "consultar", preço 0, NÃO entra — erro claro para acertar com
-/// o atendente), snapshot de nome/preço, tetos de 30 linhas, 20 por
-/// item e 100 no total; anti-spam de 3 pedidos em aberto e 10 por hora
-/// por conta+local. Dono não pede no próprio local. Status: received →
-/// accepted → ready → delivered; recusar (motivo) de received/
-/// accepted; cliente cancela só em received; dono cancela de qualquer
-/// aberto. Transição inválida é 400 dizendo a situação atual.
+/// o atendente), adicionais conferidos grupo a grupo (obrigatório/
+/// min/max, opção do próprio item e disponível; unitPrice = base +
+/// deltas), snapshot de nome/preço/adicionais, tetos de 30 linhas, 20
+/// por item e 100 no total; anti-spam de 3 pedidos em aberto e 10 por
+/// hora por conta+local. Estoque finito baixa na criação com lock das
+/// linhas dos itens em ordem de id (além do lock do local) — nunca
+/// vende além nem fica negativo; cancelar/recusar devolve uma única
+/// vez (flag StockSettled), entregue não devolve. Dono não pede no
+/// próprio local. Status: received → accepted → ready → delivered;
+/// recusar (motivo) de received/accepted; cliente cancela só em
+/// received; dono cancela de qualquer aberto. Transição inválida é
+/// 400 dizendo a situação atual.
+///
+/// Pagamento Pix MANUAL (sem PSP/webhook): pixMode off/optional/
+/// required por local; pedido Pix congela snapshot de chave/nome/
+/// cidade/valor/txid e o copia-e-cola (EMV/BR Code com CRC) nasce
+/// desse snapshot. Cliente avisa que pagou (claim-paid), dono confere
+/// no banco dele e confirma (confirm) ou marca estorno feito por
+/// fora (refund-manual). Cancelar/recusar com pagamento avisado/
+/// confirmado é permitido e acende refundPending até o dono marcar o
+/// estorno. Divisão: cliente divide em 2–20 partes de centavos exatos
+/// (resto nos primeiros), cada parte com Pix próprio quando
+/// configurado; status do pedido derivado das partes. A chave Pix
+/// nunca vai para log nem volta inteira na API (só mascarada).
 ///
 /// Avisos reusam a central (categoria reservations, mesma preferência)
 /// + SignalR (notificationCreated e menuOrderChanged para os dois
@@ -164,6 +183,9 @@ public class MenuOrderService(
                 $"A validade do código (codeValidHours) deve ser de " +
                 $"{MenuOrderSettings.MinCodeValidHours} a " +
                 $"{MenuOrderSettings.MaxCodeValidHours} horas.");
+        var requestedPixMode = request.PixMode is null
+            ? null
+            : ParsePixMode(request.PixMode);
 
         await GetOwnedFoodLotAsync(ownerId, placeId, cancellationToken);
         var settings = await menuOrders.GetSettingsAsync(placeId, cancellationToken);
@@ -173,13 +195,24 @@ public class MenuOrderService(
         var currentHours = settings?.CodeValidHours;
         var newHours = request.CodeValidHours ?? currentHours;
 
+        // Pix resolvido: omitido preserva; limpar é explícito
+        // (clearPixKey ou pixKey vazia; nome/cidade vazios limpam).
+        var pix = ResolvePixSettings(settings, request, requestedPixMode);
+        var pixChanged = pix.Mode != (settings?.PixMode ?? MenuOrderPixModes.Off)
+            || pix.Key != settings?.PixKey
+            || pix.ReceiverName != settings?.PixReceiverName
+            || pix.ReceiverCity != settings?.PixReceiverCity;
+
         var enabledChanged = request.Enabled.Value != currentEnabled;
         var modeChanged = mode != currentMode;
         var hoursChanged = newHours != currentHours;
         // Ligar ou configurar exige Pro; só desligar (ou nada mudar) é
-        // sempre permitido, mesmo sem plano.
+        // sempre permitido, mesmo sem plano. Idem Pix: configurar/
+        // manter ligado com mudança exige Pro; desligar ou limpar a
+        // chave é sempre permitido (pausar nunca fica preso no plano).
         if ((request.Enabled.Value && (enabledChanged || modeChanged || hoursChanged))
-            || modeChanged || hoursChanged)
+            || modeChanged || hoursChanged
+            || (pixChanged && pix.Mode != MenuOrderPixModes.Off))
             await planGate.RequireAsync(ownerId, PlanFeature.MenuOrdering,
                 cancellationToken);
 
@@ -190,8 +223,101 @@ public class MenuOrderService(
             menuOrders.AddSettings(settings);
         }
         settings.Update(request.Enabled.Value, mode, newHours, now);
+        settings.UpdatePix(pix.Mode, pix.Key, pix.ReceiverName,
+            pix.ReceiverCity, now);
         await menuOrders.SaveChangesAsync(cancellationToken);
         return ToSettingsResponse(settings);
+    }
+
+    private record ResolvedPix(string Mode, string? Key,
+        string? ReceiverName, string? ReceiverCity);
+
+    /// <summary>
+    /// Resolve o estado final do Pix a partir do pedido do dono e
+    /// valida: chave por formato (PixKey, sem repetir o valor em
+    /// erro), nome/cidade com texto que sobrevive à normalização do
+    /// payload, e modo ligado exigindo os três. Limpar a chave com o
+    /// modo ligado é recusado nomeando a saída (desligar junto).
+    /// </summary>
+    private static ResolvedPix ResolvePixSettings(
+        MenuOrderSettings? settings, UpdateMenuOrderSettingsRequest request,
+        string? requestedPixMode)
+    {
+        var mode = requestedPixMode
+            ?? settings?.PixMode ?? MenuOrderPixModes.Off;
+
+        string? key;
+        var clearingKey = request.ClearPixKey == true
+            || (request.PixKey is not null
+                && string.IsNullOrWhiteSpace(request.PixKey));
+        if (request.ClearPixKey == true
+            && !string.IsNullOrWhiteSpace(request.PixKey))
+            throw new ValidationException(
+                "Informe a chave Pix nova OU limpe a atual " +
+                "(clearPixKey), não os dois.");
+        if (clearingKey)
+            key = null;
+        else if (request.PixKey is not null)
+            key = PixKey.TryNormalize(request.PixKey)
+                ?? throw new ValidationException(
+                    "Chave Pix inválida. Confira o formato: e-mail, " +
+                    "telefone com +55 e DDD (ex.: +5513992140115), CPF, " +
+                    "CNPJ ou chave aleatória.");
+        else
+            key = settings?.PixKey;
+
+        var name = ResolveReceiverText(request.PixReceiverName,
+            settings?.PixReceiverName, "nome do recebedor Pix",
+            MenuOrderSettings.MaxPixReceiverNameLength, 25);
+        var city = ResolveReceiverText(request.PixReceiverCity,
+            settings?.PixReceiverCity, "cidade do recebedor Pix",
+            MenuOrderSettings.MaxPixReceiverCityLength, 15);
+
+        if (mode != MenuOrderPixModes.Off)
+        {
+            var missing = new List<string>();
+            if (key is null) missing.Add("a chave Pix");
+            if (name is null) missing.Add("o nome do recebedor");
+            if (city is null) missing.Add("a cidade do recebedor");
+            if (missing.Count > 0)
+                throw new ValidationException(
+                    "Para ligar o Pix, informe " +
+                    string.Join(", ", missing) +
+                    ". Para apagar a chave, desligue o Pix (pixMode: " +
+                    "\"off\") junto.");
+        }
+        return new ResolvedPix(mode, key, name, city);
+    }
+
+    private static string? ResolveReceiverText(string? requested,
+        string? current, string what, int maxLength, int payloadLength)
+    {
+        if (requested is null)
+            return current;
+        var trimmed = requested.Trim();
+        if (trimmed.Length == 0)
+            return null;
+        if (trimmed.Length > maxLength)
+            throw new ValidationException(
+                $"O campo {what} deve ter no máximo {maxLength} caracteres.");
+        if (trimmed.Any(char.IsControl))
+            throw new ValidationException(
+                $"O campo {what} contém caracteres de controle não permitidos.");
+        // Nome/cidade que viram vazio na normalização do payload
+        // (só símbolos) gerariam copia-e-cola recusado pelo banco.
+        if (PixPayload.NormalizeReceiverText(trimmed, payloadLength).Length == 0)
+            throw new ValidationException(
+                $"O campo {what} precisa ter letras ou números.");
+        return trimmed;
+    }
+
+    private static string ParsePixMode(string? pixMode)
+    {
+        var trimmed = pixMode?.Trim();
+        var match = MenuOrderPixModes.All.FirstOrDefault(
+            m => string.Equals(m, trimmed, StringComparison.OrdinalIgnoreCase));
+        return match ?? throw new ValidationException(
+            "Informe o modo Pix (pixMode): off, optional ou required.");
     }
 
     /// <summary>
@@ -415,13 +541,21 @@ public class MenuOrderService(
                 case Decision.Ready: order.MarkReady(now); break;
                 case Decision.Deliver:
                     order.Deliver(now);
+                    // Entregue não devolve estoque: baixa definitiva.
+                    order.MarkStockSettled();
                     // +10 pontos na mesma transação da entrega (dedupe
                     // por pedido no livro-razão).
                     earned = await pointsService.EarnForDeliveredMenuOrderAsync(
                         order, lot, now, cancellationToken);
                     break;
-                case Decision.Reject: order.Reject(reason, now); break;
-                case Decision.Cancel: order.CancelByOwner(reason, now); break;
+                case Decision.Reject:
+                    order.Reject(reason, now);
+                    await ReturnStockAsync(order, now, cancellationToken);
+                    break;
+                case Decision.Cancel:
+                    order.CancelByOwner(reason, now);
+                    await ReturnStockAsync(order, now, cancellationToken);
+                    break;
             }
             await menuOrders.SaveChangesAsync(cancellationToken);
             return true;
@@ -489,7 +623,8 @@ public class MenuOrderService(
             unavailableReason = "noMenu";
 
         return new PublicMenuOrderingResponse(
-            unavailableReason is null, mode, unavailableReason, tablesEnabled);
+            unavailableReason is null, mode, unavailableReason, tablesEnabled,
+            settings?.PixMode ?? MenuOrderPixModes.Off);
     }
 
     /// <summary>
@@ -590,6 +725,7 @@ public class MenuOrderService(
             throw new ValidationException(
                 "Você não pode fazer pedido no seu próprio local.");
         var lines = ParseOrderLines(request);
+        var paymentChoice = ParsePaymentChoice(request.PaymentChoice);
 
         var order = await menuOrders.InTransactionAsync(async () =>
         {
@@ -640,17 +776,33 @@ public class MenuOrderService(
                     "Muitos pedidos em pouco tempo neste local. " +
                     "Aguarde um pouco ou peça ao atendente.");
 
-            var menuItems = await menuOrders.ListMenuItemsAsync(placeId,
-                lines.Select(l => l.MenuItemId).ToList(), cancellationToken);
+            // Forma de pagamento conforme o pixMode do local, conferida
+            // dentro do lock (o dono pode ter mudado entre a tela e o
+            // pedido — vale a configuração de agora).
+            var payWithPix = ResolvePaymentChoice(settings, paymentChoice);
+
+            // Itens com a linha travada, em ordem de id: a baixa de
+            // estoque enxerga o saldo real e pedidos simultâneos
+            // disputando as últimas unidades serializam aqui (além do
+            // lock do local, que já ordena o todo).
+            var menuItems = await menuOrders.LockMenuItemsAsync(placeId,
+                lines.Select(l => l.MenuItemId).Distinct().ToList(),
+                cancellationToken);
             var byId = menuItems.ToDictionary(i => i.Id);
-            var orderItems = new List<(CreateLine Line, MenuItem Item)>();
+            var optionGroups = await menuOrders.ListOptionGroupsAsync(
+                byId.Keys.ToList(), cancellationToken);
+            var groupsByItem = optionGroups
+                .GroupBy(g => g.MenuItemId)
+                .ToDictionary(g => g.Key, g => g.ToList());
+
+            var prepared = new List<PreparedLine>();
             foreach (var line in lines)
             {
                 if (!byId.TryGetValue(line.MenuItemId, out var item))
                     throw new ValidationException(
                         "Um dos itens não está mais no cardápio deste " +
                         "local. Atualize a página e tente de novo.");
-                if (!item.IsAvailable)
+                if (item.IsSoldOut)
                     throw new ValidationException(
                         $"\"{item.Name}\" está esgotado no momento. " +
                         "Retire do pedido ou escolha outro item.");
@@ -659,37 +811,178 @@ public class MenuOrderService(
                         $"\"{item.Name}\" tem preço a consultar e não " +
                         "entra no pedido pelo aplicativo. Peça esse " +
                         "item ao atendente.");
-                orderItems.Add((line, item));
+                var chosen = ValidateChosenOptions(item,
+                    groupsByItem.GetValueOrDefault(item.Id) ?? [],
+                    line.OptionIds);
+                var unitPrice = item.Price
+                    + chosen.Sum(c => c.Option.PriceDelta);
+                prepared.Add(new PreparedLine(line, item, unitPrice, chosen));
             }
 
-            var total = orderItems.Sum(x => x.Item.Price * x.Line.Quantity);
+            // Estoque finito: soma por item (o mesmo item pode vir em
+            // linhas diferentes, com adicionais diferentes) e baixa
+            // tudo ou nada — insuficiente nomeia o item e o saldo.
+            foreach (var group in prepared.GroupBy(x => x.Item.Id))
+            {
+                var item = group.First().Item;
+                var needed = group.Sum(x => x.Line.Quantity);
+                if (item.StockQuantity is { } stock && needed > stock)
+                    throw new ValidationException(
+                        $"\"{item.Name}\" só tem {stock} unidade(s) " +
+                        "disponível(is) no momento. Ajuste a quantidade " +
+                        "ou escolha outro item.");
+            }
+            foreach (var group in prepared.GroupBy(x => x.Item.Id))
+                group.First().Item.DecreaseStock(
+                    group.Sum(x => x.Line.Quantity), now);
+
+            var total = prepared.Sum(x => x.UnitPrice * x.Line.Quantity);
             var created = MenuOrder.Create(placeId, freshLot.Name, userId,
                 validation.TableId, validation.TableName,
                 request.Note, total, now);
+            if (payWithPix)
+                // Snapshot do Pix: trocar a chave do local depois não
+                // muda o copia-e-cola deste pedido.
+                created.SetPixPayment(settings.PixKey!,
+                    settings.PixReceiverName!, settings.PixReceiverCity!,
+                    total, NewPixTxId(created.Id), now);
             menuOrders.AddOrder(created);
             // Via DbSet, não só pela navegação (lição dos horários); as
             // MESMAS instâncias vão para a coleção, para o DTO sair sem
             // nova ida ao banco e sem duplicar na gravação seguinte.
-            var createdItems = orderItems.Select(x =>
-                MenuOrderItem.Create(created.Id, x.Item.Id, x.Item.Name,
-                    x.Item.Price, x.Line.Quantity, x.Line.Note)).ToList();
-            menuOrders.AddOrderItems(createdItems);
-            foreach (var createdItem in createdItems)
+            var createdItems = new List<MenuOrderItem>();
+            var createdOptions = new List<MenuOrderItemOption>();
+            foreach (var x in prepared)
+            {
+                var createdItem = MenuOrderItem.Create(created.Id, x.Item.Id,
+                    x.Item.Name, x.UnitPrice, x.Line.Quantity, x.Line.Note);
+                // Só devolve depois quem baixou de verdade (estoque
+                // finito no ato do pedido).
+                if (x.Item.StockQuantity is not null)
+                    createdItem.MarkStockDecremented();
+                foreach (var (group, option) in x.Chosen)
+                {
+                    var snapshot = MenuOrderItemOption.Create(
+                        createdItem.Id, option.Id, group.Name, option.Name,
+                        option.PriceDelta);
+                    createdOptions.Add(snapshot);
+                    createdItem.Options.Add(snapshot);
+                }
+                createdItems.Add(createdItem);
                 created.Items.Add(createdItem);
+            }
+            menuOrders.AddOrderItems(createdItems);
+            menuOrders.AddOrderItemOptions(createdOptions);
             await events.AddRangeAsync(
                 [ParkingLotEvent.Create(placeId,
                     ParkingLotEventType.MenuOrder, now)],
                 cancellationToken);
             await menuOrders.SaveChangesAsync(cancellationToken);
-            return (Order: created, Lot: freshLot);
+            return (Created: created, FreshLot: freshLot);
         }, cancellationToken);
 
         await notificationService.NotifyMenuOrderCreatedAsync(
-            order.Order, order.Lot, user.Name, cancellationToken);
-        await PushOrderChangedAsync(order.Order, order.Lot.OwnerId,
+            order.Created, order.FreshLot, user.Name, cancellationToken);
+        await PushOrderChangedAsync(order.Created, order.FreshLot.OwnerId,
             cancellationToken);
-        return ToResponse(order.Order, customerName: null);
+        return ToResponse(order.Created, customerName: null);
     }
+
+    private record PreparedLine(CreateLine Line, MenuItem Item,
+        decimal UnitPrice,
+        IReadOnlyList<(MenuItemOptionGroup Group, MenuItemOption Option)> Chosen);
+
+    /// <summary>
+    /// Confere os adicionais escolhidos numa linha: toda opção existe
+    /// num grupo DESTE item e está disponível, e cada grupo respeita
+    /// obrigatório/mínimo/máximo. Item sem grupo e sem escolha passa
+    /// como sempre foi.
+    /// </summary>
+    private static IReadOnlyList<(MenuItemOptionGroup Group,
+        MenuItemOption Option)> ValidateChosenOptions(MenuItem item,
+            IReadOnlyList<MenuItemOptionGroup> groups,
+            IReadOnlyList<Guid> optionIds)
+    {
+        var chosen = new List<(MenuItemOptionGroup Group,
+            MenuItemOption Option)>();
+        var byOptionId = groups
+            .SelectMany(g => g.Options.Select(o => (Group: g, Option: o)))
+            .ToDictionary(x => x.Option.Id);
+        foreach (var optionId in optionIds)
+        {
+            if (!byOptionId.TryGetValue(optionId, out var found))
+                throw new ValidationException(
+                    $"Um dos adicionais escolhidos não pertence a " +
+                    $"\"{item.Name}\". Atualize a página e tente de novo.");
+            if (!found.Option.IsAvailable)
+                throw new ValidationException(
+                    $"O adicional \"{found.Option.Name}\" de " +
+                    $"\"{item.Name}\" está esgotado no momento. " +
+                    "Escolha outro ou retire do pedido.");
+            chosen.Add(found);
+        }
+        foreach (var group in groups.OrderBy(g => g.SortOrder))
+        {
+            var count = chosen.Count(c => c.Item1.Id == group.Id);
+            if (count < group.EffectiveMinSelections)
+                throw new ValidationException(
+                    group.EffectiveMinSelections == 1
+                        ? $"Escolha uma opção de \"{group.Name}\" para " +
+                          $"\"{item.Name}\"."
+                        : $"Escolha pelo menos {group.EffectiveMinSelections} " +
+                          $"opções de \"{group.Name}\" para \"{item.Name}\".");
+            if (count > group.MaxSelections)
+                throw new ValidationException(
+                    group.MaxSelections == 1
+                        ? $"Escolha só uma opção de \"{group.Name}\" para " +
+                          $"\"{item.Name}\"."
+                        : $"Escolha no máximo {group.MaxSelections} opções " +
+                          $"de \"{group.Name}\" para \"{item.Name}\".");
+        }
+        return chosen;
+    }
+
+    private static string? ParsePaymentChoice(string? paymentChoice)
+    {
+        if (string.IsNullOrWhiteSpace(paymentChoice))
+            return null;
+        var trimmed = paymentChoice.Trim();
+        var match = MenuOrderPaymentMethods.All.FirstOrDefault(
+            m => string.Equals(m, trimmed, StringComparison.OrdinalIgnoreCase));
+        return match ?? throw new ValidationException(
+            "Informe a forma de pagamento (paymentChoice): pix ou payAtPlace.");
+    }
+
+    /// <summary>
+    /// Decide Pix ou pagar no local pelo pixMode: off só aceita no
+    /// local (pedir Pix é 400, não silêncio), required exige Pix
+    /// explícito, optional aceita a escolha (omitido = no local).
+    /// </summary>
+    private static bool ResolvePaymentChoice(MenuOrderSettings settings,
+        string? paymentChoice) => settings.PixMode switch
+    {
+        MenuOrderPixModes.Required => paymentChoice
+                == MenuOrderPaymentMethods.Pix
+            ? true
+            : throw new ValidationException(
+                "Este local só aceita pagamento por Pix nos pedidos " +
+                "pelo aplicativo. Escolha pagar com Pix para continuar."),
+        MenuOrderPixModes.Optional =>
+            paymentChoice == MenuOrderPaymentMethods.Pix,
+        _ => paymentChoice == MenuOrderPaymentMethods.Pix
+            ? throw new ValidationException(
+                "Este local não aceita Pix pelo aplicativo no " +
+                "momento. O acerto é no local, com o atendente.")
+            : false,
+    };
+
+    /// <summary>
+    /// Txid do Pix: "M" + 24 hex do id do pedido/parte (25 caracteres
+    /// alfanuméricos, único e rastreável até o pedido). Guardado no
+    /// snapshot; o payload nasce dele.
+    /// </summary>
+    private static string NewPixTxId(Guid id) =>
+        $"M{id:N}"[..25];
 
     /// <summary>Pedidos da conta (recentes primeiro, teto de 100).</summary>
     public async Task<MenuOrderListResponse> ListMineAsync(Guid userId,
@@ -718,7 +1011,9 @@ public class MenuOrderService(
         {
             await menuOrders.LockLotAsync(order.ParkingLotId, cancellationToken);
             await menuOrders.ReloadOrderAsync(order, cancellationToken);
-            order.CancelByCustomer(NowUtc());
+            var now = NowUtc();
+            order.CancelByCustomer(now);
+            await ReturnStockAsync(order, now, cancellationToken);
             await menuOrders.SaveChangesAsync(cancellationToken);
             return true;
         }, cancellationToken);
@@ -727,6 +1022,324 @@ public class MenuOrderService(
             order, lot, user.Name, cancellationToken);
         await PushOrderChangedAsync(order, lot.OwnerId, cancellationToken);
         return ToResponse(order, customerName: null);
+    }
+
+    // ----- pagamento (Pix manual) e divisão -----
+
+    /// <summary>
+    /// Cliente avisa que pagou o Pix do pedido inteiro
+    /// (POST /me/menu-orders/{id}/payment/claim-paid): unpaid →
+    /// awaitingConfirmation, dono é avisado para conferir no banco
+    /// dele. Pedido de outra conta: 404; sem Pix, dividido ou já
+    /// avisado/pago: 400.
+    /// </summary>
+    public async Task<MenuOrderResponse> ClaimPixPaidAsync(Guid userId,
+        Guid orderId, CancellationToken cancellationToken = default)
+    {
+        var user = await GetUserOrThrowAsync(userId, cancellationToken);
+        var order = await GetMineOrderAsync(userId, orderId, cancellationToken);
+        var lot = order.ParkingLot!;
+        await menuOrders.InTransactionAsync(async () =>
+        {
+            await menuOrders.LockLotAsync(order.ParkingLotId, cancellationToken);
+            await menuOrders.ReloadOrderAsync(order, cancellationToken);
+            order.ClaimPixPaid(NowUtc());
+            await menuOrders.SaveChangesAsync(cancellationToken);
+            return true;
+        }, cancellationToken);
+        await notificationService.NotifyMenuOrderPaymentClaimedAsync(
+            order, lot, user.Name, cancellationToken);
+        await PushOrderChangedAsync(order, lot.OwnerId, cancellationToken);
+        return ToResponse(order, customerName: null);
+    }
+
+    /// <summary>
+    /// Dono confirma o recebimento do pedido inteiro
+    /// (POST /parking-lots/{id}/menu-orders/{orderId}/payment/confirm):
+    /// unpaid/awaitingConfirmation → paid. Vale para Pix (conferiu no
+    /// banco) e para pagar no local (recebeu no balcão). Outro dono ou
+    /// pedido de outro local: 404. Sem trava de plano: fechar
+    /// pagamento de pedido existente é grandfather, como concluir.
+    /// </summary>
+    public async Task<MenuOrderResponse> ConfirmPaymentAsync(Guid ownerId,
+        Guid placeId, Guid orderId,
+        CancellationToken cancellationToken = default)
+    {
+        var lot = await GetOwnedFoodLotAsync(ownerId, placeId, cancellationToken);
+        var order = await GetOwnedOrderAsync(placeId, orderId, cancellationToken);
+        await menuOrders.InTransactionAsync(async () =>
+        {
+            await menuOrders.LockLotAsync(placeId, cancellationToken);
+            await menuOrders.ReloadOrderAsync(order, cancellationToken);
+            order.ConfirmPayment(NowUtc());
+            await menuOrders.SaveChangesAsync(cancellationToken);
+            return true;
+        }, cancellationToken);
+        await notificationService.NotifyMenuOrderPaymentConfirmedAsync(
+            order, lot, cancellationToken);
+        await PushOrderChangedAsync(order, lot.OwnerId, cancellationToken);
+        return ToResponse(order, order.User?.Name);
+    }
+
+    /// <summary>
+    /// Dono marca o estorno manual feito por fora
+    /// (POST .../payment/refund-manual): paid/awaitingConfirmation →
+    /// refundedManual, encerrando o refundPending de pedido cancelado/
+    /// recusado. O sistema não move dinheiro nenhum: quem estorna é o
+    /// dono, no banco dele.
+    /// </summary>
+    public async Task<MenuOrderResponse> RefundManualAsync(Guid ownerId,
+        Guid placeId, Guid orderId,
+        CancellationToken cancellationToken = default)
+    {
+        var lot = await GetOwnedFoodLotAsync(ownerId, placeId, cancellationToken);
+        var order = await GetOwnedOrderAsync(placeId, orderId, cancellationToken);
+        await menuOrders.InTransactionAsync(async () =>
+        {
+            await menuOrders.LockLotAsync(placeId, cancellationToken);
+            await menuOrders.ReloadOrderAsync(order, cancellationToken);
+            order.MarkRefundedManual(NowUtc());
+            await menuOrders.SaveChangesAsync(cancellationToken);
+            return true;
+        }, cancellationToken);
+        await notificationService.NotifyMenuOrderPaymentRefundedAsync(
+            order, lot, cancellationToken);
+        await PushOrderChangedAsync(order, lot.OwnerId, cancellationToken);
+        return ToResponse(order, order.User?.Name);
+    }
+
+    /// <summary>
+    /// Divide a conta do próprio pedido em 2–20 partes
+    /// (POST /me/menu-orders/{id}/split): centavos exatos somando o
+    /// total (resto nos primeiros), Pix próprio por parte quando
+    /// configurado. Recriar substitui partes não pagas; parte avisada/
+    /// paga, pedido cancelado/recusado ou já pago/estornado por
+    /// inteiro: 400. Não exige o pedido ser Pix.
+    /// </summary>
+    public async Task<MenuOrderResponse> SplitOrderAsync(Guid userId,
+        Guid orderId, SplitMenuOrderRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        await GetUserOrThrowAsync(userId, cancellationToken);
+        if (request.People is not { } people
+            || people is < MenuOrder.MinSplitPeople
+                or > MenuOrder.MaxSplitPeople)
+            throw new ValidationException(
+                $"Informe em quantas pessoas dividir (people): de " +
+                $"{MenuOrder.MinSplitPeople} a {MenuOrder.MaxSplitPeople}.");
+        var order = await GetMineOrderAsync(userId, orderId, cancellationToken);
+        var lot = order.ParkingLot!;
+        await menuOrders.InTransactionAsync(async () =>
+        {
+            await menuOrders.LockLotAsync(order.ParkingLotId, cancellationToken);
+            await menuOrders.ReloadOrderAsync(order, cancellationToken);
+            var now = NowUtc();
+            if (order.Status is MenuOrder.StatusCancelled
+                or MenuOrder.StatusRejected)
+                throw new ValidationException(
+                    "Pedido cancelado ou recusado não divide a conta.");
+            if (order.PaymentStatus
+                == MenuOrderPaymentStatuses.RefundedManual)
+                throw new ValidationException(
+                    "O pagamento deste pedido já foi estornado e não " +
+                    "dá para dividir.");
+            if (order.SplitParts.Any(part => part.PaymentStatus
+                    != MenuOrderPaymentStatuses.Unpaid))
+                throw new ValidationException(
+                    "Parte da divisão já foi avisada ou paga: não dá " +
+                    "para refazer a divisão. Fale com o atendente.");
+            if (order.SplitParts.Count == 0
+                && order.PaymentStatus != MenuOrderPaymentStatuses.Unpaid)
+                throw new ValidationException(
+                    order.PaymentStatus == MenuOrderPaymentStatuses.Paid
+                        ? "Este pedido já está pago por inteiro e não " +
+                          "precisa dividir."
+                        : "O pagamento deste pedido já foi avisado ou " +
+                          "encerrado e não dá para dividir agora.");
+
+            // Pix das partes: snapshot do pedido quando ele é Pix;
+            // senão, a configuração atual do local se o Pix estiver
+            // ligado (dividir não exige o pedido ser Pix); sem Pix
+            // configurado, parte é só cálculo.
+            string? pixKey = order.PixKey;
+            string? pixName = order.PixReceiverName;
+            string? pixCity = order.PixReceiverCity;
+            if (pixKey is null)
+            {
+                var settings = await menuOrders.GetSettingsAsync(
+                    order.ParkingLotId, cancellationToken);
+                if (settings is { HasUsablePix: true })
+                {
+                    pixKey = settings.PixKey;
+                    pixName = settings.PixReceiverName;
+                    pixCity = settings.PixReceiverCity;
+                }
+            }
+
+            var totalCents = (long)decimal.Round(order.Total * 100m);
+            var baseCents = totalCents / people;
+            var remainder = (int)(totalCents % people);
+            if (baseCents <= 0)
+                throw new ValidationException(
+                    "O total deste pedido é pequeno demais para " +
+                    $"dividir em {people} pessoas.");
+
+            // Substitui as partes antigas (todas não pagas, conferido
+            // acima) pelas novas, na mesma transação. Apaga e grava
+            // antes de inserir: o índice único (pedido, parte) não
+            // aceita a parte nova 1 enquanto a antiga 1 existe.
+            var oldParts = order.SplitParts.ToList();
+            if (oldParts.Count > 0)
+            {
+                menuOrders.RemoveSplitParts(oldParts);
+                order.SplitParts.Clear();
+                await menuOrders.SaveChangesAsync(cancellationToken);
+            }
+            var newParts = new List<MenuOrderSplitPart>();
+            for (var index = 1; index <= people; index++)
+            {
+                var cents = baseCents + (index <= remainder ? 1 : 0);
+                var part = MenuOrderSplitPart.Create(order.Id, index,
+                    cents / 100m, now);
+                if (pixKey is not null)
+                    part.SetPix(pixKey, pixName!, pixCity!,
+                        NewPixTxId(part.Id), now);
+                newParts.Add(part);
+                order.SplitParts.Add(part);
+            }
+            menuOrders.AddSplitParts(newParts);
+            order.SetSplitPeople(people, now);
+            order.RefreshPaymentStatusFromSplit(now);
+            await menuOrders.SaveChangesAsync(cancellationToken);
+            return true;
+        }, cancellationToken);
+        await PushOrderChangedAsync(order, lot.OwnerId, cancellationToken);
+        return ToResponse(order, customerName: null);
+    }
+
+    /// <summary>
+    /// Cliente avisa que pagou o Pix de uma parte
+    /// (POST /me/menu-orders/{id}/split/{partId}/claim-paid).
+    /// </summary>
+    public async Task<MenuOrderResponse> ClaimSplitPartPaidAsync(
+        Guid userId, Guid orderId, Guid partId,
+        CancellationToken cancellationToken = default)
+    {
+        var user = await GetUserOrThrowAsync(userId, cancellationToken);
+        var order = await GetMineOrderAsync(userId, orderId, cancellationToken);
+        var lot = order.ParkingLot!;
+        MenuOrderSplitPart? claimed = null;
+        await menuOrders.InTransactionAsync(async () =>
+        {
+            await menuOrders.LockLotAsync(order.ParkingLotId, cancellationToken);
+            await menuOrders.ReloadOrderAsync(order, cancellationToken);
+            if (order.Status is MenuOrder.StatusCancelled
+                or MenuOrder.StatusRejected)
+                throw new ValidationException(
+                    "Este pedido foi encerrado e não aceita aviso de " +
+                    "pagamento.");
+            if (order.PaymentStatus
+                == MenuOrderPaymentStatuses.RefundedManual)
+                throw new ValidationException(
+                    "O pagamento deste pedido já foi estornado.");
+            claimed = FindSplitPart(order, partId);
+            var now = NowUtc();
+            claimed.ClaimPixPaid(now);
+            order.RefreshPaymentStatusFromSplit(now);
+            await menuOrders.SaveChangesAsync(cancellationToken);
+            return true;
+        }, cancellationToken);
+        await notificationService.NotifyMenuOrderSplitPaymentClaimedAsync(
+            order, lot, claimed!, user.Name, cancellationToken);
+        await PushOrderChangedAsync(order, lot.OwnerId, cancellationToken);
+        return ToResponse(order, customerName: null);
+    }
+
+    /// <summary>
+    /// Dono confirma o recebimento de uma parte
+    /// (POST /parking-lots/{id}/menu-orders/{orderId}/split/{partId}/confirm).
+    /// </summary>
+    public async Task<MenuOrderResponse> ConfirmSplitPartAsync(Guid ownerId,
+        Guid placeId, Guid orderId, Guid partId,
+        CancellationToken cancellationToken = default)
+    {
+        var lot = await GetOwnedFoodLotAsync(ownerId, placeId, cancellationToken);
+        var order = await GetOwnedOrderAsync(placeId, orderId, cancellationToken);
+        MenuOrderSplitPart? confirmed = null;
+        await menuOrders.InTransactionAsync(async () =>
+        {
+            await menuOrders.LockLotAsync(placeId, cancellationToken);
+            await menuOrders.ReloadOrderAsync(order, cancellationToken);
+            if (order.Status is MenuOrder.StatusCancelled
+                or MenuOrder.StatusRejected)
+                throw new ValidationException(
+                    "Pedido cancelado/recusado não se confirma como " +
+                    "pago: se o dinheiro entrou, marque o estorno manual.");
+            if (order.PaymentStatus
+                == MenuOrderPaymentStatuses.RefundedManual)
+                throw new ValidationException(
+                    "O pagamento deste pedido já foi estornado.");
+            confirmed = FindSplitPart(order, partId);
+            var now = NowUtc();
+            confirmed.ConfirmPayment(now);
+            order.RefreshPaymentStatusFromSplit(now);
+            await menuOrders.SaveChangesAsync(cancellationToken);
+            return true;
+        }, cancellationToken);
+        await notificationService.NotifyMenuOrderSplitPaymentConfirmedAsync(
+            order, lot, confirmed!, cancellationToken);
+        await PushOrderChangedAsync(order, lot.OwnerId, cancellationToken);
+        return ToResponse(order, order.User?.Name);
+    }
+
+    private async Task<MenuOrder> GetMineOrderAsync(Guid userId, Guid orderId,
+        CancellationToken cancellationToken)
+    {
+        var order = await menuOrders.GetOrderAsync(orderId, cancellationToken);
+        if (order is null || order.UserId != userId)
+            throw new NotFoundException("Pedido não encontrado.");
+        return order;
+    }
+
+    private async Task<MenuOrder> GetOwnedOrderAsync(Guid placeId,
+        Guid orderId, CancellationToken cancellationToken)
+    {
+        var order = await menuOrders.GetOrderAsync(orderId, cancellationToken);
+        if (order is null || order.ParkingLotId != placeId)
+            throw new NotFoundException("Pedido não encontrado.");
+        return order;
+    }
+
+    private static MenuOrderSplitPart FindSplitPart(MenuOrder order,
+        Guid partId) =>
+        order.SplitParts.FirstOrDefault(part => part.Id == partId)
+        ?? throw new NotFoundException("Parte da divisão não encontrada.");
+
+    /// <summary>
+    /// Devolve o estoque finito do pedido (cancelar/recusar), uma
+    /// única vez: a flag StockSettled no pedido é a trava, e as linhas
+    /// dos itens são travadas em ordem de id (mesma ordem da baixa).
+    /// Item excluído do cardápio depois do pedido simplesmente não
+    /// recebe devolução; item que voltou a ilimitado continua
+    /// ilimitado. Exige transação + lock do local já pegos. Não salva:
+    /// quem chama grava junto com a decisão.
+    /// </summary>
+    private async Task ReturnStockAsync(MenuOrder order, DateTime nowUtc,
+        CancellationToken cancellationToken)
+    {
+        if (order.StockSettled)
+            return;
+        order.MarkStockSettled();
+        var quantities = order.Items
+            .Where(i => i.StockDecremented)
+            .GroupBy(i => i.MenuItemId)
+            .ToDictionary(g => g.Key, g => g.Sum(i => i.Quantity));
+        if (quantities.Count == 0)
+            return;
+        var items = await menuOrders.LockMenuItemsAsync(
+            order.ParkingLotId, quantities.Keys.ToList(), cancellationToken);
+        foreach (var item in items)
+            item.IncreaseStock(quantities[item.Id], nowUtc);
     }
 
     // ----- internos -----
@@ -793,7 +1406,8 @@ public class MenuOrderService(
         return settings;
     }
 
-    private record CreateLine(Guid MenuItemId, int Quantity, string? Note);
+    private record CreateLine(Guid MenuItemId, int Quantity, string? Note,
+        IReadOnlyList<Guid> OptionIds);
 
     private static IReadOnlyList<CreateLine> ParseOrderLines(
         CreateMenuOrderRequest request)
@@ -827,9 +1441,14 @@ public class MenuOrderService(
                 throw new ValidationException(
                     $"A observação do item deve ter no máximo " +
                     $"{MenuOrderItem.MaxNoteLength} caracteres.");
-            // Mesmo item + mesma observação repetidos viram uma linha só.
+            var optionIds = ParseOptionIds(item.OptionIds);
+            // Mesmo item + mesma observação + mesmos adicionais
+            // repetidos viram uma linha só (adicional diferente é
+            // linha diferente: o preço unitário muda).
             var existing = lines.FindIndex(l =>
-                l.MenuItemId == menuItemId && l.Note == note);
+                l.MenuItemId == menuItemId && l.Note == note
+                && l.OptionIds.Count == optionIds.Count
+                && l.OptionIds.All(optionIds.Contains));
             if (existing >= 0)
             {
                 var merged = lines[existing].Quantity + quantity;
@@ -842,7 +1461,7 @@ public class MenuOrderService(
             }
             else
             {
-                lines.Add(new CreateLine(menuItemId, quantity, note));
+                lines.Add(new CreateLine(menuItemId, quantity, note, optionIds));
             }
         }
         if (lines.Count > MaxOrderLines)
@@ -854,6 +1473,29 @@ public class MenuOrderService(
                 $"Um pedido pode ter no máximo {MaxOrderTotalQuantity} " +
                 "itens no total. Divida em dois pedidos ou peça ao atendente.");
         return lines;
+    }
+
+    /// <summary>Teto de adicionais por linha (grupos × opções reais é bem menos).</summary>
+    public const int MaxOptionsPerLine = 50;
+
+    private static IReadOnlyList<Guid> ParseOptionIds(
+        IReadOnlyList<Guid>? optionIds)
+    {
+        if (optionIds is null || optionIds.Count == 0)
+            return [];
+        if (optionIds.Count > MaxOptionsPerLine)
+            throw new ValidationException(
+                "Adicionais demais num item só. Atualize a página e " +
+                "tente de novo.");
+        if (optionIds.Any(id => id == Guid.Empty))
+            throw new ValidationException(
+                "Um dos adicionais do pedido está sem identificação. " +
+                "Atualize a página e tente de novo.");
+        if (optionIds.Distinct().Count() != optionIds.Count)
+            throw new ValidationException(
+                "O mesmo adicional foi escolhido mais de uma vez no " +
+                "mesmo item. Confira o pedido e tente de novo.");
+        return optionIds;
     }
 
     private ValidationException Fail(Guid userId, Guid placeId, string message)
@@ -1034,7 +1676,13 @@ public class MenuOrderService(
         settings?.ValidationMode ?? MenuOrderValidationModes.Both,
         settings?.CodeValidHours,
         settings?.CodeHash is not null,
-        OwnerAccess.AsUtc(settings?.CodeExpiresAtUtc));
+        OwnerAccess.AsUtc(settings?.CodeExpiresAtUtc),
+        settings?.PixMode ?? MenuOrderPixModes.Off,
+        settings?.PixKey is not null,
+        // A chave inteira nunca volta: só a máscara.
+        settings?.PixKey is { } pixKey ? PixKey.Mask(pixKey) : null,
+        settings?.PixReceiverName,
+        settings?.PixReceiverCity);
 
     private static MenuOrderTableResponse ToTableResponse(MenuOrderTable table) =>
         new(table.Id, table.Name, table.IsActive, HasToken: true,
@@ -1054,14 +1702,42 @@ public class MenuOrderService(
         order.Status,
         order.Items
             .Select(i => new MenuOrderItemResponse(i.MenuItemId, i.Name,
-                i.UnitPrice, i.Quantity, i.Note, i.LineTotal))
+                i.UnitPrice, i.Quantity, i.Note, i.LineTotal,
+                i.Options
+                    .Select(o => new MenuOrderItemOptionResponse(
+                        o.MenuItemOptionId, o.GroupName, o.OptionName,
+                        o.PriceDelta))
+                    .ToList()))
             .ToList(),
         order.Total,
         order.Note,
         order.StatusReason,
         OwnerAccess.AsUtc(order.CreatedAtUtc)!.Value,
         OwnerAccess.AsUtc(order.UpdatedAtUtc)!.Value,
-        customerName);
+        customerName,
+        order.PaymentStatus,
+        order.PaymentMethod,
+        // Copia-e-cola gerado do snapshot congelado no pedido.
+        order.PixKey is not null && order.PixTxId is not null
+            && order.PixAmount is { } pixAmount
+            ? PixPayload.Build(order.PixKey, pixAmount,
+                order.PixReceiverName!, order.PixReceiverCity!,
+                order.PixTxId)
+            : null,
+        order.PixTxId,
+        order.SplitPeople,
+        order.SplitParts
+            .OrderBy(part => part.Index)
+            .Select(part => new MenuOrderSplitPartResponse(
+                part.Id, part.Index, part.Amount, part.PaymentStatus,
+                part.HasPix
+                    ? PixPayload.Build(part.PixKey!, part.Amount,
+                        part.PixReceiverName!, part.PixReceiverCity!,
+                        part.PixTxId!)
+                    : null,
+                part.PixTxId))
+            .ToList(),
+        order.RefundPending);
 
     private DateTime NowUtc() => timeProvider.GetUtcNow().UtcDateTime;
 }

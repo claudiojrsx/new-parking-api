@@ -64,6 +64,14 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
     /// </summary>
     public const string DemoMenuOrderCode = "MARE42";
 
+    /// <summary>
+    /// Chave Pix FICTÍCIA do quiosque de exemplo (seed só em
+    /// Development, modo optional): domínio .local não recebe Pix de
+    /// verdade — é só para ver o copia-e-cola nascer. Nunca usar em
+    /// local de verdade.
+    /// </summary>
+    public const string DemoPixKey = "exemplo@mare.local";
+
     /// <summary>Nome da câmera pública de demonstração do seed.</summary>
     public const string DemoCameraName = "Câmera de demonstração";
     /// <summary>
@@ -1045,14 +1053,19 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
     /// Comanda digital de exemplo no primeiro quiosque: configuração
     /// ligada no modo both, código conhecido
     /// (<see cref="DemoMenuOrderCode"/>, só Development — o banco
-    /// guarda o hash, como no fluxo real) e 4 mesas ("Mesa 1".."Mesa
+    /// guarda o hash, como no fluxo real), 4 mesas ("Mesa 1".."Mesa
     /// 4") com token de QR aleatório (o token em claro não é exibido:
     /// para testar o QR, o dono demo regenera o token na tela e usa o
-    /// link novo; para testar rápido, o código conhecido basta). A
-    /// conta demo já é multi, então a trava Pro não barra. Idempotente:
-    /// só cria onde o quiosque ainda não tiver mesa nenhuma; rodar de
-    /// novo não duplica, não religa comanda desligada nem troca o
-    /// código que o dono já trocou. Nenhum pedido fictício nem aviso.
+    /// link novo; para testar rápido, o código conhecido basta), Pix
+    /// manual fictício optional (<see cref="DemoPixKey"/>, domínio
+    /// .local que não recebe de verdade), um item com grupo
+    /// obrigatório "Tamanho" + "Adicionais" e outro com estoque
+    /// finito (12). A conta demo já é multi, então a trava Pro não
+    /// barra. Idempotente por guarda: mesas só onde não há nenhuma,
+    /// Pix só onde não há chave, grupos só onde o item não tem
+    /// nenhum, estoque só onde continua ilimitado — rodar de novo não
+    /// duplica nem sobrescreve edição do dono demo. Nenhum pedido
+    /// fictício nem aviso.
     /// </summary>
     private async Task<int> SeedDemoMenuOrderingAsync(
         IReadOnlyList<(ParkingLot Lot, DemoLot Spec, int Index)> demoLots,
@@ -1062,11 +1075,6 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
             .FirstOrDefault(d => d.Spec.Type == PlaceType.BeachKiosk).Lot;
         if (target is null)
             return 0;
-        var alreadyHasTable = await db.MenuOrderTables.AnyAsync(
-            t => t.ParkingLotId == target.Id, cancellationToken);
-        if (alreadyHasTable)
-            return 0;
-
         var now = DateTime.UtcNow;
         var settings = await db.MenuOrderSettings.FirstOrDefaultAsync(
             s => s.ParkingLotId == target.Id, cancellationToken);
@@ -1075,25 +1083,78 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
             settings = MenuOrderSettings.Create(target.Id, now);
             db.MenuOrderSettings.Add(settings);
         }
-        settings.Update(enabled: true, MenuOrderValidationModes.Both,
-            codeValidHours: null, now);
-        settings.SetCode(
-            MenuOrderService.HashCode(target.Id, DemoMenuOrderCode), now);
 
-        var tables = new List<MenuOrderTable>();
-        for (var number = 1; number <= 4; number++)
+        var tablesCreated = 0;
+        var alreadyHasTable = await db.MenuOrderTables.AnyAsync(
+            t => t.ParkingLotId == target.Id, cancellationToken);
+        if (!alreadyHasTable)
         {
-            var token = Convert.ToBase64String(
-                    RandomNumberGenerator.GetBytes(32))
-                .TrimEnd('=').Replace('+', '-').Replace('/', '_');
-            tables.Add(MenuOrderTable.Create(target.Id, $"Mesa {number}",
-                MenuOrderService.HashToken(token), now));
+            settings.Update(enabled: true, MenuOrderValidationModes.Both,
+                codeValidHours: null, now);
+            settings.SetCode(
+                MenuOrderService.HashCode(target.Id, DemoMenuOrderCode), now);
+
+            var tables = new List<MenuOrderTable>();
+            for (var number = 1; number <= 4; number++)
+            {
+                var token = Convert.ToBase64String(
+                        RandomNumberGenerator.GetBytes(32))
+                    .TrimEnd('=').Replace('+', '-').Replace('/', '_');
+                tables.Add(MenuOrderTable.Create(target.Id, $"Mesa {number}",
+                    MenuOrderService.HashToken(token), now));
+            }
+            // Via DbSet: mesa nova com Id já preenchido adicionada só pela
+            // navegação viraria Modified (lição dos horários).
+            db.MenuOrderTables.AddRange(tables);
+            tablesCreated = tables.Count;
         }
-        // Via DbSet: mesa nova com Id já preenchido adicionada só pela
-        // navegação viraria Modified (lição dos horários).
-        db.MenuOrderTables.AddRange(tables);
+
+        // Pix fictício de exemplo (optional), só onde ainda não há
+        // chave nenhuma: rodar de novo não troca chave que o dono
+        // demo já configurou nem religa Pix desligado com chave salva.
+        if (settings.PixKey is null
+            && settings.PixMode == MenuOrderPixModes.Off)
+            settings.UpdatePix(MenuOrderPixModes.Optional, DemoPixKey,
+                "Quiosque Exemplo Mare", "Santos", now);
+
+        // Adicionais + estoque de exemplo no cardápio do quiosque:
+        // primeiro item com preço ganha "Tamanho" obrigatório
+        // (P incluso, M/G somam) e "Adicionais" opcional; o segundo
+        // ganha estoque finito. Guardas por item: só onde ainda não
+        // há grupo nenhum / estoque continua ilimitado.
+        var pricedItems = await db.MenuItems
+            .Where(i => i.ParkingLotId == target.Id && i.Price > 0)
+            .OrderBy(i => i.CreatedAtUtc).ThenBy(i => i.Id)
+            .Take(2)
+            .ToListAsync(cancellationToken);
+        if (pricedItems.Count > 0)
+        {
+            var withOptions = pricedItems[0];
+            var hasGroups = await db.MenuItemOptionGroups.AnyAsync(
+                g => g.MenuItemId == withOptions.Id, cancellationToken);
+            if (!hasGroups)
+            {
+                var size = MenuItemOptionGroup.Create(withOptions.Id,
+                    "Tamanho", required: true, minSelections: 1,
+                    maxSelections: 1, sortOrder: 0, now);
+                var extras = MenuItemOptionGroup.Create(withOptions.Id,
+                    "Adicionais", required: false, minSelections: 0,
+                    maxSelections: 3, sortOrder: 1, now);
+                db.MenuItemOptionGroups.AddRange(size, extras);
+                db.MenuItemOptions.AddRange(
+                    MenuItemOption.Create(size.Id, "P", 0m, true, 0, now),
+                    MenuItemOption.Create(size.Id, "M", 8m, true, 1, now),
+                    MenuItemOption.Create(size.Id, "G", 15m, true, 2, now),
+                    MenuItemOption.Create(extras.Id, "Bacon", 6m, true, 0, now),
+                    MenuItemOption.Create(extras.Id, "Queijo extra", 5m, true, 1, now),
+                    MenuItemOption.Create(extras.Id, "Ovo", 3m, true, 2, now));
+            }
+        }
+        if (pricedItems.Count > 1 && pricedItems[1].StockQuantity is null)
+            pricedItems[1].SetStockQuantity(12, now);
+
         await db.SaveChangesAsync(cancellationToken);
-        return tables.Count;
+        return tablesCreated;
     }
 
     /// <summary>Imagens de exemplo embutidas no assembly, em ordem de nome.</summary>

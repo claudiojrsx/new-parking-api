@@ -3278,3 +3278,197 @@ validar pelo QR da mesa, regenerar o token e confirmar que o QR
 antigo parou; com dono Plus, conferir 403 ao ligar/aceitar e a lista
 abrindo; no seed local, abrir o primeiro quiosque de exemplo e pedir
 com o código `MARE42`.
+
+## Comanda completa "Goomer": adicionais, estoque, Pix manual e divisão (30/12/2026)
+
+Sobre a comanda v1 da seção anterior (validação de presença, código/QR/
+reserva, fila do dono — tudo igual), esta etapa adiciona as quatro peças
+que faltavam para o pedido fechar como nos cardápios digitais: **adicionais
+por item, estoque finito, Pix manual e divisão da conta**. Delivery
+continua fora. É o mesmo recurso **Pro/Multi** do dono
+(`planFeatures.menuOrdering`, sem campo novo): ligar/configurar a comanda
+(incluindo o Pix) e aceitar pedido exige Pro; desligar, limpar a chave,
+listar, concluir/recusar/cancelar e fechar pagamento de pedido existente é
+sempre permitido (grandfather). Outro dono é 404 em tudo, admin não
+gerencia comanda de ninguém. O **editor de cardápio continua sem trava de
+plano** (adicionais e estoque são cadastro do cardápio, como preço/foto
+sempre foram); quem consome é a comanda Pro.
+
+**Desenho por fase**
+
+- **Adicionais por item** (`MenuItemOptionGroup` + `MenuItemOption`, por
+  item de propósito, **sem reuso** entre itens): grupo com `name`,
+  `required`, `minSelections`, `maxSelections`, `sortOrder` (teto 10
+  grupos/item); opção com `name`, `priceDelta` ≥ 0 (soma ao preço base,
+  nunca desconta), `isAvailable`, `sortOrder` (teto 50 opções/grupo).
+  **Tamanho = grupo obrigatório** (min 1, max 1) com deltas: preço base é o
+  do menor tamanho (P +0, M +8, G +15). Cardápio público e do dono expõem
+  em cada item `optionGroups: [{ id, name, required, minSelections,
+  maxSelections, sortOrder, options: [{ id, name, priceDelta,
+  isAvailable, sortOrder }] }]` — no público só opções disponíveis; no
+  dono, todas. Grupo obrigatório sem opção disponível torna o item não
+  pedível (400 claro no pedido). No estúdio, adicionais são só cadastro —
+  a agenda ignora.
+- **Pedido com adicionais**: cada linha ganha `optionIds?`. O servidor
+  confere: opção existe num grupo **daquele item**, está disponível, sem
+  duplicar, e cada grupo respeita obrigatório/mínimo/máximo (400 em
+  português nomeando item/grupo). `unitPrice = preço base + soma dos
+  deltas`; snapshot em `MenuOrderItemOption` exposto como
+  `items[].options: [{ optionId, groupName, optionName, priceDelta }]` —
+  editar o cardápio depois não reescreve a comanda. Item sem grupo pede
+  exatamente como antes.
+- **Estoque finito** (`MenuItem.StockQuantity`, `null` = ilimitado, o
+  padrão de sempre): o dono define/repõe no CRUD do item (`stockQuantity`
+  no criar; no editar, omitido preserva, número define/repõe,
+  `clearStockQuantity: true` volta para ilimitado). Item expõe
+  `stockQuantity` e `isSoldOut` (dono desligou a disponibilidade **ou**
+  estoque zerou) no público e no dono. A **baixa é transacional ao criar
+  o pedido**, com lock das linhas dos itens em ordem de id (além do lock
+  do local que já existia): insuficiente é 400 nomeando o item e o saldo,
+  e sob concorrência nunca vende além nem fica negativo (testado: 10
+  clientes disputando 3 unidades, exatamente 3 pedidos nascem).
+  Cancelar (cliente antes do aceite ou dono) ou recusar **devolve uma
+  única vez** (flag `StockSettled` no pedido + `StockDecremented` por
+  linha — item que era ilimitado no pedido e virou finito depois não
+  ganha estoque fantasma); entregue não devolve. Zerado = esgotado e não
+  pedível, pelo mesmo caminho de antes.
+- **Pix manual, sem PSP** (limites honestos abaixo): settings da comanda
+  ganha `pixMode` (`off` padrão | `optional` | `required`),
+  `pixReceiverName`, `pixReceiverCity`, `hasPixKey` e `pixKeyMasked` — a
+  **chave inteira nunca volta em GET nem vai para log**. No PUT:
+  `pixMode?/pixReceiverName?/pixReceiverCity?` omitidos preservam (string
+  vazia limpa nome/cidade); `pixKey?` omitida preserva, vazia ou
+  `clearPixKey: true` apaga. Ligar optional/required exige chave + nome +
+  cidade; desligar não apaga a chave (religa sem redigitar); limpar a
+  chave com o Pix ligado é 400 orientando desligar junto. Validação da
+  chave é **leve, por formato** (documentada em `PixKey`): e-mail,
+  telefone `+55`+DDD (aceita `(13) 99214-0115` e normaliza; 11 dígitos
+  puros são lidos como CPF, não telefone), CPF e CNPJ numéricos com
+  dígitos verificadores conferidos, ou aleatória (UUID). Chave de outra
+  pessoa com formato válido o sistema não tem como saber — quem confirma
+  é o banco do cliente ao pagar. O estado público
+  (`GET /public/parking-lots/{id}/menu-ordering`) expõe `pixMode`.
+- **Pagamento do pedido**: criar ganha `paymentChoice?`
+  (`pix` | `payAtPlace`) — `off` só aceita no local (pedir Pix é 400),
+  `required` exige Pix explícito (omitir é 400), `optional` o cliente
+  escolhe (omitido = no local). A resposta do pedido ganha
+  `paymentStatus` (`unpaid` | `awaitingConfirmation` | `paid` |
+  `refundedManual`), `paymentMethod`, `pixPayload` (copia-e-cola, null se
+  não é Pix), `pixTxId`, `splitPeople`, `splitParts` e `refundPending`.
+  O payload é **EMV/BR Code de verdade**: GUI `br.gov.bcb.pix`, chave,
+  valor exato com 2 casas, nome do recebedor normalizado (sem acento,
+  maiúsculas, até 25), cidade até 15, txid alfanumérico de 25 (`M` + 24
+  hex do id do pedido/parte, único e rastreável) e CRC16-CCITT
+  (0xFFFF/0x1021) conferível. Chave/nome/cidade/valor/txid ficam em
+  **snapshot no pedido**: trocar a chave do local depois não muda o
+  copia-e-cola de pedido aberto. Fluxo: cliente paga no banco dele e
+  avisa (`POST /me/menu-orders/{id}/payment/claim-paid`, unpaid →
+  awaitingConfirmation); dono confere no banco dele e confirma
+  (`POST /parking-lots/{id}/menu-orders/{orderId}/payment/confirm`,
+  unpaid/awaiting → paid; vale também para pagar no local, recebido no
+  balcão); estorno é manual (`POST .../payment/refund-manual`, paid/
+  awaiting → refundedManual, só o dono). Recusar/cancelar com pagamento
+  avisado/confirmado é **permitido** e acende **`refundPending: true`**
+  até o dono estornar por fora e marcar — o status continua
+  paid/awaitingConfirmation no histórico, sem fingir que o dinheiro
+  voltou sozinho.
+- **Divisão da conta**: `POST /me/menu-orders/{id}/split { people: 2..20 }`
+  (cliente dono do pedido; pedido cancelado/recusado, já pago/estornado
+  por inteiro não divide; não exige o pedido ser Pix). As partes somam o
+  **total exato em centavos, resto distribuído nos primeiros** (R$ 10,00
+  em 3 = 3,34/3,33/3,33). Cada parte tem Pix próprio quando configurado —
+  snapshot do pedido se ele é Pix, senão a configuração atual do local;
+  com Pix desligado e sem snapshot, a parte é só cálculo
+  (`pixPayload: null`, acerto no local confirmado pelo dono). Recriar
+  substitui as partes ainda não pagas; parte avisada/paga trava a
+  recriação (400). `POST /me/menu-orders/{id}/split/{partId}/claim-paid`
+  e `POST /parking-lots/{id}/menu-orders/{orderId}/split/{partId}/confirm`
+  movem cada parte; com divisão, claim/confirm do pedido inteiro é 400
+  orientando parte a parte (o estorno manual do inteiro continua valendo).
+  `paymentStatus` do pedido é **derivado** das partes: todas paid = paid;
+  alguma awaiting e nenhuma unpaid = awaitingConfirmation; senão unpaid
+  (salvo `refundedManual`, que é final).
+- **Avisos** reusam a central (categoria `reservations`) + SignalR
+  (`menuOrderChanged` também nas mudanças de pagamento — o front refaz a
+  leitura do pedido) + Web Push, pós-commit: dono recebe
+  `menuOrderPaymentClaimed` e `menuOrderSplitPaymentClaimed` (por parte);
+  cliente recebe `menuOrderPaymentConfirmed`,
+  `menuOrderPaymentRefunded` e `menuOrderSplitPaymentConfirmed`.
+
+**Limites honestos do Pix manual**: não há PSP, webhook nem confirmação
+automática — "pago" é sempre o dono conferindo no banco dele e marcando;
+cliente pode avisar sem ter pago (por isso awaitingConfirmation existe e
+quem decide é o dono); estorno é o dono devolvendo por fora e marcando
+(`refundPending` só sinaliza a pendência, não move dinheiro); a chave é
+do dono, então o dinheiro cai direto na conta dele, sem taxa nem
+intermediário — e sem garantia nenhuma da plataforma sobre o pagamento.
+
+**Contrato (rotas novas)**
+
+- Editor de adicionais (dono; outro dono 404; estacionamento 400):
+  `POST /parking-lots/{id}/menu/items/{itemId}/option-groups` (201),
+  `PUT|DELETE .../option-groups/{groupId}` (DELETE 204),
+  `PUT .../items/{itemId}/option-groups/order { groupIds }` → item;
+  `POST .../option-groups/{groupId}/options` (201),
+  `PUT|DELETE .../options/{optionId}` (DELETE 204),
+  `PUT .../option-groups/{groupId}/options/order { optionIds }` → grupo.
+  PUTs de grupo/opção: omitido preserva, `sortOrder` reposiciona.
+  Estoque no CRUD do item existente (ver acima).
+- Settings: `GET|PUT /parking-lots/{id}/menu-orders/settings` com os
+  campos Pix acima. Público: `pixMode` no estado da comanda.
+- Pedido: `POST /public/parking-lots/{id}/menu-orders` com
+  `items[].optionIds?` e `paymentChoice?`; resposta com os campos de
+  pagamento/divisão acima (vale para criar, listar do dono/cliente e
+  todas as decisões).
+- Pagamento/divisão: rotas `claim-paid`/`confirm`/`refund-manual`/`split`
+  listadas no desenho. Erros sempre `{ error }` em português.
+
+**Migration**: **`AddMenuOrderingGoomer`** nos dois providers (SQL Server
+`20261230202559`, PostgreSQL `20261230202616`; scripts idempotentes
+`database/AddMenuOrderingGoomer.sql` e
+`database/PostgresAddMenuOrderingGoomer.sql`) — cria
+`MenuItemOptionGroups`, `MenuItemOptions`, `MenuOrderItemOptions` e
+`MenuOrderSplitParts` (índice único pedido+parte) e adiciona
+`MenuItems.StockQuantity`, os campos Pix em `MenuOrderSettings`, os campos
+de pagamento/snapshot/divisão em `MenuOrders` (pedidos antigos nascem
+`payAtPlace`/`unpaid`) e `MenuOrderItems.StockDecremented`. Sem variável
+nova; roda na subida no Render como as outras.
+
+**Seed demo** (só Development, idempotente por guarda): o primeiro
+quiosque de exemplo ganha, além da comanda da v1, **Pix fictício
+`optional` com chave `exemplo@mare.local`** (domínio `.local`, não recebe
+de verdade — só para ver o copia-e-cola nascer; nunca usar em local real),
+um item com grupo obrigatório **Tamanho** (P +0, M +8, G +15) +
+**Adicionais** (até 3) e outro item com **estoque finito de 12**. Rodar o
+seed de novo não duplica nem sobrescreve edição do dono demo.
+
+**Verificação feita nesta etapa** (PostgreSQL real descartável, HTTP de
+verdade, 92 + 12 conferências): adicionais (obrigatório faltando, máximo
+estourado, opção de outro item/esgotada/duplicada, preço e snapshot,
+snapshot imune a edição do cardápio, sem grupo intacto, CRUD e
+reordenação), estoque (insuficiente nomeando, baixa, zerou esgotado,
+devolução no cancelar/recusar, entregue não devolve, reposição e voltar
+para ilimitado, **concorrência 10×3 vendendo exatamente 3**), Pix (payload
+parseado por parser independente no teste + CRC válido, valor/txid,
+required sem Pix 400, off/optional, claim/confirm/refund, chave mascarada
+e formatos e-mail/telefone/CPF/CNPJ/aleatória, snapshot após trocar a
+chave, `refundPending`), divisão (soma exata com resto, Pix por parte,
+claim/confirm por parte, status derivado, recriar, sem Pix só cálculo),
+gating Pro (Plus 403 ao ligar comanda+Pix), outro dono e admin 404 e
+preflight CORS com a origem do front. **Não testado**: SQL Server real
+(só migration gerada e `has-pending-model-changes` limpo nos dois
+providers — o lock de itens lá usa `UPDLOCK, ROWLOCK`, mesmo desenho do
+lock do local já existente), pagamento Pix de verdade num banco (a chave
+de exemplo é fictícia de propósito) e o front.
+
+Preserve seu `appsettings.Development.json`, `wwwroot/uploads`,
+`.gitignore` e `render.yaml` ao substituir a pasta; commit/push nos dois
+repositórios (a migration roda na subida no Render). Roteiro de teste: no
+seed local, abrir o primeiro quiosque de exemplo, validar com `MARE42`,
+pedir o item com Tamanho/Adicionais escolhendo M + bacon pagando com Pix,
+conferir o copia-e-cola (colar num app de banco só para ver nome/valor —
+a chave é fictícia, não pague), avisar que pagou e, como dono demo,
+confirmar em Pedidos; dividir outro pedido em 3 e confirmar parte a
+parte; zerar o estoque do item finito pedindo as 12 unidades em dois
+pedidos e ver o esgotado, cancelar e ver o estoque voltar; com dono Plus,
+conferir 403 ao ligar a comanda/Pix.

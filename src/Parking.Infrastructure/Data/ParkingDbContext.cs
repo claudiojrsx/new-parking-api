@@ -34,6 +34,9 @@ public abstract class ParkingDbContext(DbContextOptions options) : DbContext(opt
     public DbSet<ParkingLotPhoto> ParkingLotPhotos => Set<ParkingLotPhoto>();
     public DbSet<MenuCategory> MenuCategories => Set<MenuCategory>();
     public DbSet<MenuItem> MenuItems => Set<MenuItem>();
+    public DbSet<MenuItemOptionGroup> MenuItemOptionGroups =>
+        Set<MenuItemOptionGroup>();
+    public DbSet<MenuItemOption> MenuItemOptions => Set<MenuItemOption>();
     public DbSet<PlaceCamera> PlaceCameras => Set<PlaceCamera>();
     public DbSet<CouponCampaign> CouponCampaigns => Set<CouponCampaign>();
     public DbSet<CouponClaim> CouponClaims => Set<CouponClaim>();
@@ -55,6 +58,10 @@ public abstract class ParkingDbContext(DbContextOptions options) : DbContext(opt
         Set<MenuOrderValidation>();
     public DbSet<MenuOrder> MenuOrders => Set<MenuOrder>();
     public DbSet<MenuOrderItem> MenuOrderItems => Set<MenuOrderItem>();
+    public DbSet<MenuOrderItemOption> MenuOrderItemOptions =>
+        Set<MenuOrderItemOption>();
+    public DbSet<MenuOrderSplitPart> MenuOrderSplitParts =>
+        Set<MenuOrderSplitPart>();
 
     /// <summary>Provider em uso, para logs (migrations, health).</summary>
     public abstract DatabaseProvider Provider { get; }

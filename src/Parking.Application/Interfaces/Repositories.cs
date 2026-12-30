@@ -295,6 +295,18 @@ public interface IMenuRepository
     /// <summary>Remove um item (o arquivo da foto é apagado pelo serviço).</summary>
     void RemoveItem(MenuItem item);
 
+    /// <summary>Marca grupo de adicionais novo como inserção via DbSet.</summary>
+    void AddOptionGroup(MenuItemOptionGroup group);
+
+    /// <summary>Remove um grupo de adicionais (opções caem em cascata).</summary>
+    void RemoveOptionGroup(MenuItemOptionGroup group);
+
+    /// <summary>Marca opção nova como inserção via DbSet.</summary>
+    void AddOption(MenuItemOption option);
+
+    /// <summary>Remove uma opção de um grupo.</summary>
+    void RemoveOption(MenuItemOption option);
+
     Task SaveChangesAsync(CancellationToken cancellationToken = default);
 }
 
@@ -992,8 +1004,23 @@ public interface IMenuOrderRepository
         Guid parkingLotId, DateTime nowUtc,
         CancellationToken cancellationToken = default);
 
-    /// <summary>Itens do cardápio do local pelos ids, somente leitura (snapshot do pedido).</summary>
-    Task<IReadOnlyList<MenuItem>> ListMenuItemsAsync(Guid parkingLotId,
+    /// <summary>
+    /// Itens do cardápio do local pelos ids, rastreados e com a linha
+    /// TRAVADA até o fim da transação, em ordem de id (ordem fixa =
+    /// sem deadlock entre pedidos simultâneos): é o que garante a
+    /// baixa de estoque sem vender além do que há. Exige transação
+    /// aberta e o lock do local já pego (ordem sempre local → itens).
+    /// Item de outro local ou inexistente simplesmente não volta.
+    /// </summary>
+    Task<IReadOnlyList<MenuItem>> LockMenuItemsAsync(Guid parkingLotId,
+        IReadOnlyCollection<Guid> menuItemIds,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Grupos de adicionais (com opções) dos itens dados, somente
+    /// leitura — validação das escolhas e snapshot do pedido.
+    /// </summary>
+    Task<IReadOnlyList<MenuItemOptionGroup>> ListOptionGroupsAsync(
         IReadOnlyCollection<Guid> menuItemIds,
         CancellationToken cancellationToken = default);
 
@@ -1025,6 +1052,15 @@ public interface IMenuOrderRepository
 
     void AddOrderItems(IEnumerable<MenuOrderItem> items);
 
+    /// <summary>Marca adicionais do pedido (snapshot) como inserção via DbSet.</summary>
+    void AddOrderItemOptions(IEnumerable<MenuOrderItemOption> options);
+
+    /// <summary>Marca partes da divisão novas como inserção via DbSet.</summary>
+    void AddSplitParts(IEnumerable<MenuOrderSplitPart> parts);
+
+    /// <summary>Remove partes da divisão (recriar a divisão troca as não pagas).</summary>
+    void RemoveSplitParts(IEnumerable<MenuOrderSplitPart> parts);
+
     /// <summary>
     /// Trava a linha do local até o fim da transação (mesmo lock das
     /// reservas): serializa pedidos e decisões simultâneos do mesmo
@@ -1033,7 +1069,11 @@ public interface IMenuOrderRepository
     Task<bool> LockLotAsync(Guid parkingLotId,
         CancellationToken cancellationToken = default);
 
-    /// <summary>Recarrega o pedido do banco no mesmo contexto (depois do lock).</summary>
+    /// <summary>
+    /// Recarrega o pedido e as partes da divisão do banco no mesmo
+    /// contexto (depois do lock): decisão/pagamento simultâneo relê o
+    /// estado atual em vez de sobrescrever com cópia velha.
+    /// </summary>
     Task ReloadOrderAsync(MenuOrder order,
         CancellationToken cancellationToken = default);
 

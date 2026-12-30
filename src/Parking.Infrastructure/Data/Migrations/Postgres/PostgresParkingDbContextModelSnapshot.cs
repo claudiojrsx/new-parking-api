@@ -227,6 +227,9 @@ namespace Parking.Infrastructure.Data.Migrations.Postgres
                     b.Property<int>("SortOrder")
                         .HasColumnType("integer");
 
+                    b.Property<int?>("StockQuantity")
+                        .HasColumnType("integer");
+
                     b.Property<DateTime>("UpdatedAtUtc")
                         .HasColumnType("timestamp with time zone");
 
@@ -237,6 +240,82 @@ namespace Parking.Infrastructure.Data.Migrations.Postgres
                     b.HasIndex("CategoryId", "SortOrder");
 
                     b.ToTable("MenuItems", (string)null);
+                });
+
+            modelBuilder.Entity("Parking.Domain.Entities.MenuItemOption", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("GroupId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("IsAvailable")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<decimal>("PriceDelta")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("numeric(10,2)");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GroupId", "SortOrder");
+
+                    b.ToTable("MenuItemOptions", (string)null);
+                });
+
+            modelBuilder.Entity("Parking.Domain.Entities.MenuItemOptionGroup", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("MaxSelections")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("MenuItemId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("MinSelections")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<bool>("Required")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MenuItemId", "SortOrder");
+
+                    b.ToTable("MenuItemOptionGroups", (string)null);
                 });
 
             modelBuilder.Entity("Parking.Domain.Entities.MenuOrder", b =>
@@ -258,10 +337,47 @@ namespace Parking.Infrastructure.Data.Migrations.Postgres
                     b.Property<Guid>("ParkingLotId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("PaymentMethod")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("payAtPlace");
+
+                    b.Property<string>("PaymentStatus")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)")
+                        .HasDefaultValue("unpaid");
+
+                    b.Property<decimal?>("PixAmount")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)");
+
+                    b.Property<string>("PixKey")
+                        .HasMaxLength(77)
+                        .HasColumnType("character varying(77)");
+
+                    b.Property<string>("PixReceiverCity")
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)");
+
+                    b.Property<string>("PixReceiverName")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("PixTxId")
+                        .HasMaxLength(25)
+                        .HasColumnType("character varying(25)");
+
                     b.Property<string>("PlaceName")
                         .IsRequired()
                         .HasMaxLength(160)
                         .HasColumnType("character varying(160)");
+
+                    b.Property<int?>("SplitPeople")
+                        .HasColumnType("integer");
 
                     b.Property<string>("Status")
                         .IsRequired()
@@ -271,6 +387,11 @@ namespace Parking.Infrastructure.Data.Migrations.Postgres
                     b.Property<string>("StatusReason")
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)");
+
+                    b.Property<bool>("StockSettled")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
 
                     b.Property<Guid?>("TableId")
                         .HasColumnType("uuid");
@@ -324,6 +445,11 @@ namespace Parking.Infrastructure.Data.Migrations.Postgres
                     b.Property<int>("Quantity")
                         .HasColumnType("integer");
 
+                    b.Property<bool>("StockDecremented")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
                     b.Property<decimal>("UnitPrice")
                         .HasPrecision(10, 2)
                         .HasColumnType("numeric(10,2)");
@@ -335,6 +461,39 @@ namespace Parking.Infrastructure.Data.Migrations.Postgres
                     b.HasIndex("MenuOrderId");
 
                     b.ToTable("MenuOrderItems", (string)null);
+                });
+
+            modelBuilder.Entity("Parking.Domain.Entities.MenuOrderItemOption", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("GroupName")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<Guid>("MenuItemOptionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("MenuOrderItemId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("OptionName")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<decimal>("PriceDelta")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("numeric(10,2)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MenuOrderItemId");
+
+                    b.ToTable("MenuOrderItemOptions", (string)null);
                 });
 
             modelBuilder.Entity("Parking.Domain.Entities.MenuOrderSettings", b =>
@@ -358,6 +517,25 @@ namespace Parking.Infrastructure.Data.Migrations.Postgres
                     b.Property<bool>("Enabled")
                         .HasColumnType("boolean");
 
+                    b.Property<string>("PixKey")
+                        .HasMaxLength(77)
+                        .HasColumnType("character varying(77)");
+
+                    b.Property<string>("PixMode")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("off");
+
+                    b.Property<string>("PixReceiverCity")
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)");
+
+                    b.Property<string>("PixReceiverName")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
                     b.Property<DateTime>("UpdatedAtUtc")
                         .HasColumnType("timestamp with time zone");
 
@@ -369,6 +547,57 @@ namespace Parking.Infrastructure.Data.Migrations.Postgres
                     b.HasKey("ParkingLotId");
 
                     b.ToTable("MenuOrderSettings", (string)null);
+                });
+
+            modelBuilder.Entity("Parking.Domain.Entities.MenuOrderSplitPart", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("Index")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("MenuOrderId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("PaymentStatus")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<string>("PixKey")
+                        .HasMaxLength(77)
+                        .HasColumnType("character varying(77)");
+
+                    b.Property<string>("PixReceiverCity")
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)");
+
+                    b.Property<string>("PixReceiverName")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("PixTxId")
+                        .HasMaxLength(25)
+                        .HasColumnType("character varying(25)");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MenuOrderId", "Index")
+                        .IsUnique();
+
+                    b.ToTable("MenuOrderSplitParts", (string)null);
                 });
 
             modelBuilder.Entity("Parking.Domain.Entities.MenuOrderTable", b =>
@@ -1529,6 +1758,28 @@ namespace Parking.Infrastructure.Data.Migrations.Postgres
                     b.Navigation("ParkingLot");
                 });
 
+            modelBuilder.Entity("Parking.Domain.Entities.MenuItemOption", b =>
+                {
+                    b.HasOne("Parking.Domain.Entities.MenuItemOptionGroup", "Group")
+                        .WithMany("Options")
+                        .HasForeignKey("GroupId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Group");
+                });
+
+            modelBuilder.Entity("Parking.Domain.Entities.MenuItemOptionGroup", b =>
+                {
+                    b.HasOne("Parking.Domain.Entities.MenuItem", "MenuItem")
+                        .WithMany("OptionGroups")
+                        .HasForeignKey("MenuItemId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("MenuItem");
+                });
+
             modelBuilder.Entity("Parking.Domain.Entities.MenuOrder", b =>
                 {
                     b.HasOne("Parking.Domain.Entities.ParkingLot", "ParkingLot")
@@ -1559,6 +1810,17 @@ namespace Parking.Infrastructure.Data.Migrations.Postgres
                     b.Navigation("MenuOrder");
                 });
 
+            modelBuilder.Entity("Parking.Domain.Entities.MenuOrderItemOption", b =>
+                {
+                    b.HasOne("Parking.Domain.Entities.MenuOrderItem", "MenuOrderItem")
+                        .WithMany("Options")
+                        .HasForeignKey("MenuOrderItemId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("MenuOrderItem");
+                });
+
             modelBuilder.Entity("Parking.Domain.Entities.MenuOrderSettings", b =>
                 {
                     b.HasOne("Parking.Domain.Entities.ParkingLot", "ParkingLot")
@@ -1568,6 +1830,17 @@ namespace Parking.Infrastructure.Data.Migrations.Postgres
                         .IsRequired();
 
                     b.Navigation("ParkingLot");
+                });
+
+            modelBuilder.Entity("Parking.Domain.Entities.MenuOrderSplitPart", b =>
+                {
+                    b.HasOne("Parking.Domain.Entities.MenuOrder", "MenuOrder")
+                        .WithMany("SplitParts")
+                        .HasForeignKey("MenuOrderId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("MenuOrder");
                 });
 
             modelBuilder.Entity("Parking.Domain.Entities.MenuOrderTable", b =>
@@ -1869,9 +2142,26 @@ namespace Parking.Infrastructure.Data.Migrations.Postgres
                     b.Navigation("Items");
                 });
 
+            modelBuilder.Entity("Parking.Domain.Entities.MenuItem", b =>
+                {
+                    b.Navigation("OptionGroups");
+                });
+
+            modelBuilder.Entity("Parking.Domain.Entities.MenuItemOptionGroup", b =>
+                {
+                    b.Navigation("Options");
+                });
+
             modelBuilder.Entity("Parking.Domain.Entities.MenuOrder", b =>
                 {
                     b.Navigation("Items");
+
+                    b.Navigation("SplitParts");
+                });
+
+            modelBuilder.Entity("Parking.Domain.Entities.MenuOrderItem", b =>
+                {
+                    b.Navigation("Options");
                 });
 
             modelBuilder.Entity("Parking.Domain.Entities.ParkingLot", b =>

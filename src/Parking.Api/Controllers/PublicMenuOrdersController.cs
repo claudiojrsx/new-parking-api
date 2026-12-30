@@ -23,7 +23,8 @@ public class PublicMenuOrdersController(MenuOrderService menuOrderService)
 
     /// <summary>
     /// Estado da comanda do local, sem login e sem vazar código/token:
-    /// { enabled, validationMode, unavailableReason?, tablesEnabled }.
+    /// { enabled, validationMode, unavailableReason?, tablesEnabled,
+    /// pixMode }.
     /// unavailableReason: disabled | plan | noMenu. Local inexistente/
     /// inativo/não aprovado ou sem comida: 404.
     /// </summary>
@@ -56,10 +57,12 @@ public class PublicMenuOrdersController(MenuOrderService menuOrderService)
 
     /// <summary>
     /// Faz o pedido (logado, com validação vigente): { items:
-    /// [{ menuItemId, quantity, note? }], note? } → pedido "received"
-    /// (201). Item esgotado, item "consultar" (preço 0), tetos e
-    /// anti-spam: 400 em português. Sem validação válida: 400 pedindo
-    /// para validar a presença.
+    /// [{ menuItemId, quantity, note?, optionIds? }], note?,
+    /// paymentChoice? (pix|payAtPlace, conforme o pixMode do local) }
+    /// → pedido "received" (201), com pixPayload/pixTxId quando Pix.
+    /// Item esgotado/sem estoque, item "consultar" (preço 0), adicional
+    /// inválido, tetos e anti-spam: 400 em português. Sem validação
+    /// válida: 400 pedindo para validar a presença.
     /// </summary>
     [HttpPost("public/parking-lots/{id:guid}/menu-orders")]
     [ProducesResponseType(typeof(MenuOrderResponse), StatusCodes.Status201Created)]
@@ -95,4 +98,50 @@ public class PublicMenuOrdersController(MenuOrderService menuOrderService)
     public async Task<ActionResult<MenuOrderResponse>> CancelMine(
         Guid id, CancellationToken cancellationToken) =>
         Ok(await menuOrderService.CancelMineAsync(UserId, id, cancellationToken));
+
+    /// <summary>
+    /// Avisa que pagou o Pix do pedido inteiro: unpaid →
+    /// awaitingConfirmation (o dono confere no banco dele e confirma).
+    /// Pedido de outra conta: 404; sem Pix ou dividido: 400.
+    /// </summary>
+    [HttpPost("me/menu-orders/{id:guid}/payment/claim-paid")]
+    [ProducesResponseType(typeof(MenuOrderResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<MenuOrderResponse>> ClaimPixPaid(
+        Guid id, CancellationToken cancellationToken) =>
+        Ok(await menuOrderService.ClaimPixPaidAsync(
+            UserId, id, cancellationToken));
+
+    /// <summary>
+    /// Divide a conta do próprio pedido: { people: 2..20 } → pedido
+    /// com splitParts (centavos exatos, Pix próprio por parte quando
+    /// configurado). Recriar substitui partes não pagas. Pedido de
+    /// outra conta: 404; cancelado/recusado ou já pago: 400.
+    /// </summary>
+    [HttpPost("me/menu-orders/{id:guid}/split")]
+    [ProducesResponseType(typeof(MenuOrderResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<MenuOrderResponse>> Split(
+        Guid id, SplitMenuOrderRequest request,
+        CancellationToken cancellationToken) =>
+        Ok(await menuOrderService.SplitOrderAsync(
+            UserId, id, request, cancellationToken));
+
+    /// <summary>
+    /// Avisa que pagou o Pix de uma parte da divisão. Parte de outro
+    /// pedido: 404; parte sem Pix: 400.
+    /// </summary>
+    [HttpPost("me/menu-orders/{id:guid}/split/{partId:guid}/claim-paid")]
+    [ProducesResponseType(typeof(MenuOrderResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<MenuOrderResponse>> ClaimSplitPartPaid(
+        Guid id, Guid partId, CancellationToken cancellationToken) =>
+        Ok(await menuOrderService.ClaimSplitPartPaidAsync(
+            UserId, id, partId, cancellationToken));
 }

@@ -21,6 +21,10 @@ public class MenuItemConfiguration : IEntityTypeConfiguration<MenuItem>
         // nascem com o padrão 30 pelo default da coluna.
         builder.Property(i => i.DurationMinutes)
             .HasDefaultValue(MenuItem.DefaultDurationMinutes).IsRequired();
+        // Estoque finito da comanda; null = ilimitado.
+        builder.Property(i => i.StockQuantity);
+        // IsSoldOut é calculado (disponibilidade + estoque), não coluna.
+        builder.Ignore(i => i.IsSoldOut);
         builder.Property(i => i.PhotoUrl).HasMaxLength(500);
         builder.Property(i => i.CreatedAtUtc).IsRequired();
         builder.Property(i => i.UpdatedAtUtc).IsRequired();
@@ -34,6 +38,13 @@ public class MenuItemConfiguration : IEntityTypeConfiguration<MenuItem>
         builder.HasOne(i => i.Category)
             .WithMany(c => c.Items)
             .HasForeignKey(i => i.CategoryId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        // Grupos de adicionais são do item: excluir o item apaga os
+        // grupos (e as opções deles) em cascata.
+        builder.HasMany(i => i.OptionGroups)
+            .WithOne(g => g.MenuItem)
+            .HasForeignKey(g => g.MenuItemId)
             .OnDelete(DeleteBehavior.Cascade);
 
         // FK do lote é Restrict de propósito: cascade aqui + cascade via

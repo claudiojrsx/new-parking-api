@@ -27,8 +27,9 @@ public class ParkingLotMenuOrdersController(MenuOrderService menuOrderService)
 
     /// <summary>
     /// Configuração da comanda: { enabled, validationMode,
-    /// codeValidHours, hasCode, codeExpiresAtUtc }. O código em si
-    /// nunca volta aqui (só ao gerar). Outro dono: 404.
+    /// codeValidHours, hasCode, codeExpiresAtUtc, pixMode, hasPixKey,
+    /// pixKeyMasked, pixReceiverName, pixReceiverCity }. Código e
+    /// chave Pix inteiros nunca voltam aqui. Outro dono: 404.
     /// </summary>
     [HttpGet("menu-orders/settings")]
     [ProducesResponseType(typeof(MenuOrderSettingsResponse), StatusCodes.Status200OK)]
@@ -41,8 +42,13 @@ public class ParkingLotMenuOrdersController(MenuOrderService menuOrderService)
     /// <summary>
     /// Liga/desliga e configura: { enabled, validationMode
     /// (code|tableQr|both), codeValidHours? (1–168; omitido preserva;
-    /// sem validade, o código vale até trocar) }. Ligar/configurar
-    /// exige Pro; desligar é sempre permitido. Devolve a configuração.
+    /// sem validade, o código vale até trocar), pixMode?
+    /// (off|optional|required), pixKey?, clearPixKey?,
+    /// pixReceiverName?, pixReceiverCity? }. Pix: omitido preserva,
+    /// pixKey vazia ou clearPixKey apaga a chave; ligar exige chave
+    /// válida + nome + cidade. A chave nunca volta inteira (só
+    /// pixKeyMasked). Ligar/configurar exige Pro; desligar é sempre
+    /// permitido. Devolve a configuração.
     /// </summary>
     [HttpPut("menu-orders/settings")]
     [ProducesResponseType(typeof(MenuOrderSettingsResponse), StatusCodes.Status200OK)]
@@ -217,4 +223,46 @@ public class ParkingLotMenuOrdersController(MenuOrderService menuOrderService)
         CancellationToken cancellationToken) =>
         Ok(await menuOrderService.CancelByOwnerAsync(
             OwnerId, id, orderId, request, cancellationToken));
+
+    /// <summary>
+    /// Confirma o recebimento do pedido inteiro (Pix conferido no
+    /// banco do dono, ou dinheiro no balcão): unpaid/
+    /// awaitingConfirmation → paid. Pedido dividido confirma parte a
+    /// parte. Outro dono: 404.
+    /// </summary>
+    [HttpPost("menu-orders/{orderId:guid}/payment/confirm")]
+    [ProducesResponseType(typeof(MenuOrderResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<MenuOrderResponse>> ConfirmPayment(
+        Guid id, Guid orderId, CancellationToken cancellationToken) =>
+        Ok(await menuOrderService.ConfirmPaymentAsync(
+            OwnerId, id, orderId, cancellationToken));
+
+    /// <summary>
+    /// Marca estorno manual feito por fora (o sistema não move
+    /// dinheiro): paid/awaitingConfirmation → refundedManual,
+    /// encerrando o refundPending. Outro dono: 404.
+    /// </summary>
+    [HttpPost("menu-orders/{orderId:guid}/payment/refund-manual")]
+    [ProducesResponseType(typeof(MenuOrderResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<MenuOrderResponse>> RefundManual(
+        Guid id, Guid orderId, CancellationToken cancellationToken) =>
+        Ok(await menuOrderService.RefundManualAsync(
+            OwnerId, id, orderId, cancellationToken));
+
+    /// <summary>
+    /// Confirma o recebimento de uma parte da divisão. Parte de outro
+    /// pedido: 404.
+    /// </summary>
+    [HttpPost("menu-orders/{orderId:guid}/split/{partId:guid}/confirm")]
+    [ProducesResponseType(typeof(MenuOrderResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<MenuOrderResponse>> ConfirmSplitPart(
+        Guid id, Guid orderId, Guid partId, CancellationToken cancellationToken) =>
+        Ok(await menuOrderService.ConfirmSplitPartAsync(
+            OwnerId, id, orderId, partId, cancellationToken));
 }

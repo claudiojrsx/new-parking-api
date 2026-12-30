@@ -3,8 +3,8 @@ using Parking.Domain.Exceptions;
 namespace Parking.Domain.Entities;
 
 /// <summary>
-/// Comanda digital (pedido pelo cardápio com validação no local), v1 sem
-/// pagamento online: o cliente logado prova que está no local — código
+/// Comanda digital (pedido pelo cardápio com validação no local): o
+/// cliente logado prova que está no local — código
 /// curto exibido no balcão/mesa ou QR da mesa —, monta o pedido a partir
 /// do cardápio e o dono aceita, prepara, marca pronto e entregue. Vale
 /// só para os tipos com comida (<see cref="PlaceType.BeachKiosk"/>,
@@ -23,8 +23,14 @@ namespace Parking.Domain.Entities;
 ///   (conta + local + mesa opcional, com expiração) — o servidor confere
 ///   a sessão, o código/token atual e o modo a cada pedido;
 /// - <see cref="MenuOrder"/> + <see cref="MenuOrderItem"/>: o pedido, com
-///   snapshot de nome/preço dos itens (editar o cardápio depois não
-///   reescreve a comanda).
+///   snapshot de nome/preço dos itens e dos adicionais escolhidos
+///   (<see cref="MenuOrderItemOption"/>; editar o cardápio depois não
+///   reescreve a comanda), baixa/devolução de estoque finito e o
+///   pagamento: Pix MANUAL sem PSP (copia-e-cola gerado do snapshot da
+///   chave do dono, cliente avisa que pagou, dono confirma no banco
+///   dele — sem webhook, sem confirmação automática, estorno manual)
+///   ou pagar no local, com divisão opcional em partes
+///   (<see cref="MenuOrderSplitPart"/>, cada uma com Pix próprio).
 ///
 /// Ciclo do pedido (<see cref="MenuOrder.Status"/>, códigos da API):
 /// received → accepted (dono aceita/prepara) → ready → delivered;
@@ -49,6 +55,54 @@ public static class MenuOrderValidationModes
 }
 
 /// <summary>
+/// Modo Pix manual da comanda, por local: "off" (só pagar no local,
+/// padrão), "optional" (cliente escolhe Pix ou no local) e "required"
+/// (só Pix). Ligar optional/required exige chave + nome + cidade do
+/// recebedor configurados (validação na Application). Pix manual, sem
+/// PSP: o sistema gera o copia-e-cola, o cliente paga no banco dele e
+/// avisa, o dono confere no banco dele e confirma — nada é confirmado
+/// automaticamente e estorno é manual, fora do sistema.
+/// </summary>
+public static class MenuOrderPixModes
+{
+    public const string Off = "off";
+    public const string Optional = "optional";
+    public const string Required = "required";
+
+    public static readonly IReadOnlyList<string> All = [Off, Optional, Required];
+}
+
+/// <summary>Como o pedido vai ser pago: Pix manual ou no local (balcão/mesa).</summary>
+public static class MenuOrderPaymentMethods
+{
+    public const string Pix = "pix";
+    public const string PayAtPlace = "payAtPlace";
+
+    public static readonly IReadOnlyList<string> All = [Pix, PayAtPlace];
+}
+
+/// <summary>
+/// Situação do pagamento do pedido (e de cada parte da divisão):
+/// unpaid → awaitingConfirmation (cliente avisou que pagou o Pix) →
+/// paid (dono confirmou); paid/awaitingConfirmation →
+/// refundedManual (dono marcou que estornou por fora). Com divisão, o
+/// status do pedido é DERIVADO das partes (todas paid = paid; alguma
+/// awaiting e nenhuma unpaid = awaitingConfirmation; senão unpaid),
+/// salvo refundedManual, que fica até o dono... não volta: estorno
+/// marcado é final para o pagamento daquele pedido.
+/// </summary>
+public static class MenuOrderPaymentStatuses
+{
+    public const string Unpaid = "unpaid";
+    public const string AwaitingConfirmation = "awaitingConfirmation";
+    public const string Paid = "paid";
+    public const string RefundedManual = "refundedManual";
+
+    public static readonly IReadOnlyList<string> All =
+        [Unpaid, AwaitingConfirmation, Paid, RefundedManual];
+}
+
+/// <summary>
 /// Configuração da comanda digital de um local (uma linha por local,
 /// criada na primeira configuração; sem linha = desligado, modo both).
 /// O código curto NUNCA é gravado em claro: só o hash
@@ -69,6 +123,7 @@ public class MenuOrderSettings
         ParkingLotId = parkingLotId;
         Enabled = false;
         ValidationMode = MenuOrderValidationModes.Both;
+        PixMode = MenuOrderPixModes.Off;
         CreatedAtUtc = nowUtc;
         UpdatedAtUtc = nowUtc;
     }
@@ -91,6 +146,18 @@ public class MenuOrderSettings
     /// código que já está valendo.
     /// </summary>
     public int? CodeValidHours { get; private set; }
+    /// <summary>"off", "optional" ou "required" (ver MenuOrderPixModes).</summary>
+    public string PixMode { get; private set; } = MenuOrderPixModes.Off;
+    /// <summary>
+    /// Chave Pix do dono (normalizada pela Application). É dado de
+    /// recebimento, não segredo de acesso — mas a API só devolve
+    /// mascarada e nunca grava em log. Null = sem chave configurada.
+    /// </summary>
+    public string? PixKey { get; private set; }
+    /// <summary>Nome do recebedor como vai no payload Pix (normalizado ao gerar).</summary>
+    public string? PixReceiverName { get; private set; }
+    /// <summary>Cidade do recebedor como vai no payload Pix.</summary>
+    public string? PixReceiverCity { get; private set; }
     public DateTime CreatedAtUtc { get; private set; }
     public DateTime UpdatedAtUtc { get; private set; }
 
@@ -100,6 +167,11 @@ public class MenuOrderSettings
     public const int MaxCodeValidHours = 168;
     public const int MaxValidationModeLength = 20;
     public const int MaxCodeHashLength = 128;
+    public const int MaxPixModeLength = 20;
+    /// <summary>Chave Pix tem no máximo 77 caracteres no padrão do BCB.</summary>
+    public const int MaxPixKeyLength = 77;
+    public const int MaxPixReceiverNameLength = 100;
+    public const int MaxPixReceiverCityLength = 60;
 
     public static MenuOrderSettings Create(Guid parkingLotId, DateTime nowUtc)
     {
@@ -125,6 +197,54 @@ public class MenuOrderSettings
         CodeValidHours = codeValidHours;
         UpdatedAtUtc = DateTime.SpecifyKind(nowUtc, DateTimeKind.Utc);
     }
+
+    /// <summary>
+    /// Grava a configuração Pix já resolvida pela Application (omitido
+    /// preserva, limpar é explícito lá). Invariante daqui: modo ligado
+    /// (optional/required) exige chave, nome e cidade — sem isso o
+    /// copia-e-cola não nasce. Desligar (off) NÃO apaga a chave: o
+    /// dono religa depois sem redigitar; apagar é limpar a chave com
+    /// o modo off.
+    /// </summary>
+    public void UpdatePix(string pixMode, string? pixKey,
+        string? pixReceiverName, string? pixReceiverCity, DateTime nowUtc)
+    {
+        if (!MenuOrderPixModes.All.Contains(pixMode))
+            throw new DomainException(
+                "Modo Pix inválido. Use off, optional ou required.");
+        var key = string.IsNullOrWhiteSpace(pixKey) ? null : pixKey.Trim();
+        var name = string.IsNullOrWhiteSpace(pixReceiverName)
+            ? null : pixReceiverName.Trim();
+        var city = string.IsNullOrWhiteSpace(pixReceiverCity)
+            ? null : pixReceiverCity.Trim();
+        if (key is { Length: > MaxPixKeyLength })
+            throw new DomainException(
+                $"A chave Pix deve ter no máximo {MaxPixKeyLength} caracteres.");
+        if (name is { Length: > MaxPixReceiverNameLength })
+            throw new DomainException(
+                $"O nome do recebedor Pix deve ter no máximo " +
+                $"{MaxPixReceiverNameLength} caracteres.");
+        if (city is { Length: > MaxPixReceiverCityLength })
+            throw new DomainException(
+                $"A cidade do recebedor Pix deve ter no máximo " +
+                $"{MaxPixReceiverCityLength} caracteres.");
+        if (pixMode != MenuOrderPixModes.Off
+            && (key is null || name is null || city is null))
+            throw new DomainException(
+                "Para ligar o Pix, informe a chave, o nome do recebedor " +
+                "e a cidade do recebedor.");
+        PixMode = pixMode;
+        PixKey = key;
+        PixReceiverName = name;
+        PixReceiverCity = city;
+        UpdatedAtUtc = DateTime.SpecifyKind(nowUtc, DateTimeKind.Utc);
+    }
+
+    /// <summary>Pix ligado e com dados completos para gerar copia-e-cola?</summary>
+    public bool HasUsablePix =>
+        PixMode != MenuOrderPixModes.Off
+        && PixKey is not null && PixReceiverName is not null
+        && PixReceiverCity is not null;
 
     /// <summary>
     /// Grava o hash do código novo (o claro só existe na resposta que o
@@ -324,12 +444,15 @@ public class MenuOrderValidation
 }
 
 /// <summary>
-/// Pedido da comanda digital: itens do cardápio com snapshot de nome e
-/// preço, total fechado no ato, mesa (snapshot do nome) quando a
-/// validação foi por QR e o ciclo de status descrito no resumo do
-/// arquivo. Sem pagamento online na v1: o acerto é no local, como uma
-/// comanda de papel. <see cref="TableId"/> é denormalizado sem FK — o
-/// histórico sobrevive à exclusão da mesa pelo nome congelado.
+/// Pedido da comanda digital: itens do cardápio com snapshot de nome,
+/// preço e adicionais, total fechado no ato, mesa (snapshot do nome)
+/// quando a validação foi por QR e o ciclo de status descrito no
+/// resumo do arquivo. Pagamento: Pix manual (snapshot de
+/// chave/nome/cidade/valor/txid congelado no pedido — trocar a chave
+/// do local depois NÃO muda pedido aberto) ou pagar no local, com
+/// divisão opcional em partes. <see cref="TableId"/> é denormalizado
+/// sem FK — o histórico sobrevive à exclusão da mesa pelo nome
+/// congelado.
 /// </summary>
 public class MenuOrder
 {
@@ -353,6 +476,12 @@ public class MenuOrder
 
     public const int MaxNoteLength = 300;
     public const int MaxStatusReasonLength = 500;
+    public const int MaxPaymentMethodLength = 20;
+    public const int MaxPaymentStatusLength = 30;
+    public const int MaxPixTxIdLength = 25;
+    /// <summary>Divisão da conta: de 2 a 20 pessoas.</summary>
+    public const int MinSplitPeople = 2;
+    public const int MaxSplitPeople = 20;
     public const int MaxTableNameLength = MenuOrderTable.MaxNameLength;
     public const int MaxPlaceNameLength = 160;
 
@@ -396,6 +525,33 @@ public class MenuOrder
     public string? StatusReason { get; private set; }
     /// <summary>Total do pedido no ato (soma dos snapshots).</summary>
     public decimal Total { get; private set; }
+    /// <summary>"pix" ou "payAtPlace" (ver MenuOrderPaymentMethods).</summary>
+    public string PaymentMethod { get; private set; } =
+        MenuOrderPaymentMethods.PayAtPlace;
+    /// <summary>
+    /// Situação do pagamento (ver MenuOrderPaymentStatuses). Com
+    /// divisão, é derivada das partes a cada mudança de parte.
+    /// </summary>
+    public string PaymentStatus { get; private set; } =
+        MenuOrderPaymentStatuses.Unpaid;
+    /// <summary>Snapshot da chave Pix do ato do pedido; null = pagar no local.</summary>
+    public string? PixKey { get; private set; }
+    /// <summary>Snapshot do nome do recebedor Pix.</summary>
+    public string? PixReceiverName { get; private set; }
+    /// <summary>Snapshot da cidade do recebedor Pix.</summary>
+    public string? PixReceiverCity { get; private set; }
+    /// <summary>Valor do Pix do pedido inteiro (snapshot; = Total no ato).</summary>
+    public decimal? PixAmount { get; private set; }
+    /// <summary>Txid do Pix do pedido inteiro (alfanumérico, até 25).</summary>
+    public string? PixTxId { get; private set; }
+    /// <summary>Em quantas pessoas a conta foi dividida; null = sem divisão.</summary>
+    public int? SplitPeople { get; private set; }
+    /// <summary>
+    /// Estoque já encerrado para este pedido: devolvido no
+    /// cancelar/recusar OU baixado em definitivo na entrega. É a
+    /// trava de "devolve uma única vez".
+    /// </summary>
+    public bool StockSettled { get; private set; }
     public DateTime CreatedAtUtc { get; private set; }
     public DateTime UpdatedAtUtc { get; private set; }
     /// <summary>Última decisão (aceitar/pronto/entregue/recusar/cancelar).</summary>
@@ -405,6 +561,23 @@ public class MenuOrder
     public User? User { get; private set; }
     public ICollection<MenuOrderItem> Items { get; private set; } =
         new List<MenuOrderItem>();
+    /// <summary>Partes da divisão da conta (vazio = sem divisão).</summary>
+    public ICollection<MenuOrderSplitPart> SplitParts { get; private set; } =
+        new List<MenuOrderSplitPart>();
+
+    /// <summary>
+    /// Estorno manual pendente: pedido cancelado/recusado com
+    /// pagamento (inteiro ou alguma parte) já avisado/confirmado e
+    /// ainda não marcado como estornado pelo dono. Calculado.
+    /// </summary>
+    public bool RefundPending =>
+        Status is StatusCancelled or StatusRejected
+        && PaymentStatus != MenuOrderPaymentStatuses.RefundedManual
+        && (PaymentStatus is MenuOrderPaymentStatuses.Paid
+                or MenuOrderPaymentStatuses.AwaitingConfirmation
+            || SplitParts.Any(part => part.PaymentStatus is
+                MenuOrderPaymentStatuses.Paid
+                or MenuOrderPaymentStatuses.AwaitingConfirmation));
 
     public static MenuOrder Create(Guid parkingLotId, string placeName,
         Guid userId, Guid? tableId, string? tableName, string? note,
@@ -470,6 +643,153 @@ public class MenuOrder
                 "Só dá para cancelar um pedido ainda em aberto.");
         StatusReason = ValidateReason(reason, required: false);
         ApplyStatus(StatusCancelled, nowUtc);
+    }
+
+    /// <summary>
+    /// Congela o pagamento Pix do pedido inteiro no ato da criação
+    /// (snapshot de chave/nome/cidade/valor/txid). Sem isto o pedido é
+    /// pagar no local. Chamado uma única vez, logo após Create.
+    /// </summary>
+    public void SetPixPayment(string pixKey, string pixReceiverName,
+        string pixReceiverCity, decimal amount, string pixTxId,
+        DateTime nowUtc)
+    {
+        if (string.IsNullOrWhiteSpace(pixKey)
+            || string.IsNullOrWhiteSpace(pixReceiverName)
+            || string.IsNullOrWhiteSpace(pixReceiverCity))
+            throw new DomainException("Dados do Pix do pedido incompletos.");
+        if (amount <= 0)
+            throw new DomainException("Valor do Pix deve ser maior que zero.");
+        ValidateTxId(pixTxId);
+        PaymentMethod = MenuOrderPaymentMethods.Pix;
+        PixKey = pixKey.Trim();
+        PixReceiverName = pixReceiverName.Trim();
+        PixReceiverCity = pixReceiverCity.Trim();
+        PixAmount = amount;
+        PixTxId = pixTxId.Trim();
+        UpdatedAtUtc = DateTime.SpecifyKind(nowUtc, DateTimeKind.Utc);
+    }
+
+    /// <summary>Cliente avisou que pagou o Pix: unpaid → awaitingConfirmation.</summary>
+    public void ClaimPixPaid(DateTime nowUtc)
+    {
+        if (PaymentMethod != MenuOrderPaymentMethods.Pix)
+            throw new DomainException(
+                "Este pedido é para pagar no local, sem Pix para avisar.");
+        if (SplitParts.Count > 0)
+            throw new DomainException(
+                "Este pedido está dividido: avise o pagamento de cada " +
+                "parte, não do pedido inteiro.");
+        if (Status is StatusCancelled or StatusRejected)
+            throw new DomainException(
+                "Este pedido foi encerrado e não aceita aviso de pagamento.");
+        if (PaymentStatus != MenuOrderPaymentStatuses.Unpaid)
+            throw new DomainException(PaymentStatus switch
+            {
+                MenuOrderPaymentStatuses.AwaitingConfirmation =>
+                    "Você já avisou o pagamento deste Pix. Aguarde o " +
+                    "local confirmar.",
+                MenuOrderPaymentStatuses.Paid =>
+                    "Este pedido já está marcado como pago.",
+                _ => "O pagamento deste pedido já foi encerrado.",
+            });
+        PaymentStatus = MenuOrderPaymentStatuses.AwaitingConfirmation;
+        UpdatedAtUtc = DateTime.SpecifyKind(nowUtc, DateTimeKind.Utc);
+    }
+
+    /// <summary>
+    /// Dono confirma o recebimento (conferiu no banco dele, ou recebeu
+    /// no balcão): unpaid/awaitingConfirmation → paid. Com divisão,
+    /// confirma parte a parte.
+    /// </summary>
+    public void ConfirmPayment(DateTime nowUtc)
+    {
+        if (SplitParts.Count > 0)
+            throw new DomainException(
+                "Este pedido está dividido: confirme o pagamento de " +
+                "cada parte.");
+        if (Status is StatusCancelled or StatusRejected)
+            throw new DomainException(
+                "Pedido cancelado/recusado não se confirma como pago: " +
+                "se o dinheiro entrou, marque o estorno manual.");
+        if (PaymentStatus is not (MenuOrderPaymentStatuses.Unpaid
+                or MenuOrderPaymentStatuses.AwaitingConfirmation))
+            throw new DomainException(PaymentStatus
+                == MenuOrderPaymentStatuses.Paid
+                ? "Este pedido já está marcado como pago."
+                : "O pagamento deste pedido já foi encerrado.");
+        PaymentStatus = MenuOrderPaymentStatuses.Paid;
+        UpdatedAtUtc = DateTime.SpecifyKind(nowUtc, DateTimeKind.Utc);
+    }
+
+    /// <summary>
+    /// Dono marca que estornou por fora (Pix de volta, dinheiro no
+    /// balcão): paid/awaitingConfirmation → refundedManual. Vale
+    /// também com divisão e em pedido cancelado/recusado — é assim
+    /// que o estorno pendente se encerra.
+    /// </summary>
+    public void MarkRefundedManual(DateTime nowUtc)
+    {
+        var anyPartPaidOrAwaiting = SplitParts.Any(part =>
+            part.PaymentStatus is MenuOrderPaymentStatuses.Paid
+                or MenuOrderPaymentStatuses.AwaitingConfirmation);
+        if (PaymentStatus is not (MenuOrderPaymentStatuses.Paid
+                or MenuOrderPaymentStatuses.AwaitingConfirmation)
+            && !anyPartPaidOrAwaiting)
+            throw new DomainException(
+                "Não há pagamento avisado ou confirmado neste pedido " +
+                "para marcar como estornado.");
+        if (PaymentStatus == MenuOrderPaymentStatuses.RefundedManual)
+            throw new DomainException(
+                "Este pedido já está marcado como estornado.");
+        PaymentStatus = MenuOrderPaymentStatuses.RefundedManual;
+        UpdatedAtUtc = DateTime.SpecifyKind(nowUtc, DateTimeKind.Utc);
+    }
+
+    /// <summary>
+    /// Recalcula o status do pagamento a partir das partes da divisão
+    /// (todas paid = paid; alguma awaiting e nenhuma unpaid =
+    /// awaitingConfirmation; senão unpaid). refundedManual é final e
+    /// não é sobrescrito. Sem partes, não mexe.
+    /// </summary>
+    public void RefreshPaymentStatusFromSplit(DateTime nowUtc)
+    {
+        if (SplitParts.Count == 0
+            || PaymentStatus == MenuOrderPaymentStatuses.RefundedManual)
+            return;
+        PaymentStatus =
+            SplitParts.All(p => p.PaymentStatus
+                == MenuOrderPaymentStatuses.Paid)
+                ? MenuOrderPaymentStatuses.Paid
+                : SplitParts.Any(p => p.PaymentStatus
+                        == MenuOrderPaymentStatuses.AwaitingConfirmation)
+                    && SplitParts.All(p => p.PaymentStatus
+                        != MenuOrderPaymentStatuses.Unpaid)
+                    ? MenuOrderPaymentStatuses.AwaitingConfirmation
+                    : MenuOrderPaymentStatuses.Unpaid;
+        UpdatedAtUtc = DateTime.SpecifyKind(nowUtc, DateTimeKind.Utc);
+    }
+
+    /// <summary>Registra a divisão (a Application cria as partes).</summary>
+    public void SetSplitPeople(int people, DateTime nowUtc)
+    {
+        if (people is < MinSplitPeople or > MaxSplitPeople)
+            throw new DomainException(
+                $"A divisão deve ser de {MinSplitPeople} a " +
+                $"{MaxSplitPeople} pessoas.");
+        SplitPeople = people;
+        UpdatedAtUtc = DateTime.SpecifyKind(nowUtc, DateTimeKind.Utc);
+    }
+
+    /// <summary>Marca o estoque do pedido como encerrado (devolvido ou entregue).</summary>
+    public void MarkStockSettled() => StockSettled = true;
+
+    internal static void ValidateTxId(string? pixTxId)
+    {
+        var txid = pixTxId?.Trim() ?? string.Empty;
+        if (txid.Length is < 1 or > MaxPixTxIdLength
+            || txid.Any(c => !char.IsAsciiLetterOrDigit(c)))
+            throw new DomainException("Identificador do Pix (txid) inválido.");
     }
 
     private void Transition(string from, string to, DateTime nowUtc,
@@ -566,10 +886,24 @@ public class MenuOrderItem
     public int Quantity { get; private set; }
     /// <summary>Observação da linha (ex.: "sem cebola"), até 200 caracteres.</summary>
     public string? Note { get; private set; }
+    /// <summary>
+    /// O estoque finito deste item foi baixado na criação do pedido?
+    /// Só linha baixada devolve no cancelar/recusar — item que era
+    /// ilimitado no pedido e virou finito depois não ganha estoque
+    /// fantasma na devolução.
+    /// </summary>
+    public bool StockDecremented { get; private set; }
     /// <summary>Total da linha (preço unitário × quantidade).</summary>
     public decimal LineTotal => UnitPrice * Quantity;
 
     public MenuOrder? MenuOrder { get; private set; }
+
+    /// <summary>Marca que a baixa de estoque desta linha aconteceu.</summary>
+    public void MarkStockDecremented() => StockDecremented = true;
+
+    /// <summary>Adicionais escolhidos nesta linha (snapshot).</summary>
+    public ICollection<MenuOrderItemOption> Options { get; private set; } =
+        new List<MenuOrderItemOption>();
 
     public static MenuOrderItem Create(Guid menuOrderId, Guid menuItemId,
         string name, decimal unitPrice, int quantity, string? note)
@@ -595,5 +929,169 @@ public class MenuOrderItem
                 $"{MaxNoteLength} caracteres.");
         return new MenuOrderItem(menuOrderId, menuItemId, trimmedName,
             unitPrice, quantity, trimmedNote);
+    }
+}
+
+/// <summary>
+/// Adicional escolhido numa linha do pedido, congelado no ato:
+/// snapshot de grupo, opção e delta (editar/excluir a opção no
+/// cardápio depois não reescreve a comanda). O preço unitário da
+/// linha já inclui a soma dos deltas. <see cref="MenuItemOptionId"/>
+/// é denormalizado sem FK, só para rastrear de qual opção veio.
+/// </summary>
+public class MenuOrderItemOption
+{
+    public const int MaxGroupNameLength = MenuItemOptionGroup.MaxNameLength;
+    public const int MaxOptionNameLength = MenuItemOption.MaxNameLength;
+
+    private MenuOrderItemOption() { } // EF Core
+
+    private MenuOrderItemOption(Guid menuOrderItemId, Guid menuItemOptionId,
+        string groupName, string optionName, decimal priceDelta)
+    {
+        Id = Guid.NewGuid();
+        MenuOrderItemId = menuOrderItemId;
+        MenuItemOptionId = menuItemOptionId;
+        GroupName = groupName;
+        OptionName = optionName;
+        PriceDelta = priceDelta;
+    }
+
+    public Guid Id { get; private set; }
+    public Guid MenuOrderItemId { get; private set; }
+    /// <summary>Opção do cardápio no ato do pedido (denormalizado, sem FK).</summary>
+    public Guid MenuItemOptionId { get; private set; }
+    /// <summary>Snapshot do nome do grupo ("Tamanho", "Adicionais").</summary>
+    public string GroupName { get; private set; } = string.Empty;
+    /// <summary>Snapshot do nome da opção ("G", "Bacon").</summary>
+    public string OptionName { get; private set; } = string.Empty;
+    /// <summary>Snapshot do delta que somou ao preço unitário.</summary>
+    public decimal PriceDelta { get; private set; }
+
+    public MenuOrderItem? MenuOrderItem { get; private set; }
+
+    public static MenuOrderItemOption Create(Guid menuOrderItemId,
+        Guid menuItemOptionId, string groupName, string optionName,
+        decimal priceDelta)
+    {
+        if (menuOrderItemId == Guid.Empty)
+            throw new DomainException("Linha do pedido é obrigatória.");
+        var trimmedGroup = groupName?.Trim() ?? string.Empty;
+        var trimmedOption = optionName?.Trim() ?? string.Empty;
+        if (trimmedGroup.Length == 0
+            || trimmedGroup.Length > MaxGroupNameLength
+            || trimmedOption.Length == 0
+            || trimmedOption.Length > MaxOptionNameLength)
+            throw new DomainException("Adicional do pedido inválido.");
+        if (priceDelta < 0)
+            throw new DomainException("Adicional do pedido inválido.");
+        return new MenuOrderItemOption(menuOrderItemId, menuItemOptionId,
+            trimmedGroup, trimmedOption, priceDelta);
+    }
+}
+
+/// <summary>
+/// Parte da divisão da conta de um pedido: valor fechado em centavos
+/// (as partes somam o total exato, resto nos primeiros), situação do
+/// pagamento própria e, quando o Pix está configurado, copia-e-cola
+/// próprio com snapshot de chave/nome/cidade e txid único da parte.
+/// Sem Pix configurado, a parte é só o cálculo (pixPayload null na
+/// API) e o acerto é no local, confirmado pelo dono.
+/// Recriar a divisão substitui as partes ainda não pagas; parte
+/// avisada/paga trava a recriação (regra da Application).
+/// </summary>
+public class MenuOrderSplitPart
+{
+    private MenuOrderSplitPart() { } // EF Core
+
+    private MenuOrderSplitPart(Guid menuOrderId, int index, decimal amount,
+        DateTime nowUtc)
+    {
+        Id = Guid.NewGuid();
+        MenuOrderId = menuOrderId;
+        Index = index;
+        Amount = amount;
+        PaymentStatus = MenuOrderPaymentStatuses.Unpaid;
+        CreatedAtUtc = nowUtc;
+        UpdatedAtUtc = nowUtc;
+    }
+
+    public Guid Id { get; private set; }
+    public Guid MenuOrderId { get; private set; }
+    /// <summary>Posição da parte, começando em 1 ("parte 1 de 3").</summary>
+    public int Index { get; private set; }
+    /// <summary>Valor da parte (centavos exatos; soma das partes = total).</summary>
+    public decimal Amount { get; private set; }
+    /// <summary>unpaid | awaitingConfirmation | paid (ver MenuOrderPaymentStatuses).</summary>
+    public string PaymentStatus { get; private set; } =
+        MenuOrderPaymentStatuses.Unpaid;
+    /// <summary>Snapshot da chave Pix da parte; null = parte sem Pix.</summary>
+    public string? PixKey { get; private set; }
+    public string? PixReceiverName { get; private set; }
+    public string? PixReceiverCity { get; private set; }
+    /// <summary>Txid único do Pix desta parte.</summary>
+    public string? PixTxId { get; private set; }
+    public DateTime CreatedAtUtc { get; private set; }
+    public DateTime UpdatedAtUtc { get; private set; }
+
+    public MenuOrder? MenuOrder { get; private set; }
+
+    /// <summary>Tem copia-e-cola Pix próprio?</summary>
+    public bool HasPix => PixKey is not null && PixTxId is not null;
+
+    public static MenuOrderSplitPart Create(Guid menuOrderId, int index,
+        decimal amount, DateTime nowUtc)
+    {
+        if (menuOrderId == Guid.Empty)
+            throw new DomainException("Pedido é obrigatório.");
+        if (index < 1)
+            throw new DomainException("Parte da divisão inválida.");
+        if (amount <= 0)
+            throw new DomainException(
+                "O valor de cada parte da divisão deve ser maior que zero.");
+        return new MenuOrderSplitPart(menuOrderId, index, amount,
+            DateTime.SpecifyKind(nowUtc, DateTimeKind.Utc));
+    }
+
+    /// <summary>Congela o Pix próprio da parte (snapshot, como o do pedido).</summary>
+    public void SetPix(string pixKey, string pixReceiverName,
+        string pixReceiverCity, string pixTxId, DateTime nowUtc)
+    {
+        if (string.IsNullOrWhiteSpace(pixKey)
+            || string.IsNullOrWhiteSpace(pixReceiverName)
+            || string.IsNullOrWhiteSpace(pixReceiverCity))
+            throw new DomainException("Dados do Pix da parte incompletos.");
+        MenuOrder.ValidateTxId(pixTxId);
+        PixKey = pixKey.Trim();
+        PixReceiverName = pixReceiverName.Trim();
+        PixReceiverCity = pixReceiverCity.Trim();
+        PixTxId = pixTxId.Trim();
+        UpdatedAtUtc = DateTime.SpecifyKind(nowUtc, DateTimeKind.Utc);
+    }
+
+    /// <summary>Cliente avisou que pagou o Pix desta parte.</summary>
+    public void ClaimPixPaid(DateTime nowUtc)
+    {
+        if (!HasPix)
+            throw new DomainException(
+                "Esta parte não tem Pix: o acerto é no local, com o atendente.");
+        if (PaymentStatus != MenuOrderPaymentStatuses.Unpaid)
+            throw new DomainException(PaymentStatus
+                == MenuOrderPaymentStatuses.AwaitingConfirmation
+                ? "Você já avisou o pagamento desta parte. Aguarde o " +
+                  "local confirmar."
+                : "Esta parte já está marcada como paga.");
+        PaymentStatus = MenuOrderPaymentStatuses.AwaitingConfirmation;
+        UpdatedAtUtc = DateTime.SpecifyKind(nowUtc, DateTimeKind.Utc);
+    }
+
+    /// <summary>Dono confirma o recebimento desta parte.</summary>
+    public void ConfirmPayment(DateTime nowUtc)
+    {
+        if (PaymentStatus is not (MenuOrderPaymentStatuses.Unpaid
+                or MenuOrderPaymentStatuses.AwaitingConfirmation))
+            throw new DomainException("Esta parte já está marcada como paga.");
+        PaymentStatus = MenuOrderPaymentStatuses.Paid;
+        UpdatedAtUtc = DateTime.SpecifyKind(nowUtc, DateTimeKind.Utc);
     }
 }

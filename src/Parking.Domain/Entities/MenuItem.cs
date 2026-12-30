@@ -13,6 +13,13 @@ namespace Parking.Domain.Entities;
 /// categorias → itens) é recusado pelo SQL Server (multiple cascade
 /// paths); a exclusão do local é lógica (IsActive), então nada se perde.
 ///
+/// <see cref="StockQuantity"/> é o estoque finito opcional da comanda
+/// (null = ilimitado, o comportamento de sempre): o pedido baixa o
+/// estoque na criação, cancelar/recusar devolve uma única vez e
+/// estoque zerado mostra o item esgotado (<see cref="IsSoldOut"/>),
+/// igual ao <see cref="IsAvailable"/> desligado pelo dono. Adicionais
+/// do item (grupos/opções) vivem em <see cref="MenuItemOptionGroup"/>.
+///
 /// <see cref="Price"/> 0 significa "consultar" (preço variável, ex.:
 /// peixe do dia por peso) — o front mostra "consultar" em vez de
 /// R$ 0,00. <see cref="PhotoUrl"/> é a URL pública do upload
@@ -64,6 +71,13 @@ public class MenuItem
     /// </summary>
     public int DurationMinutes { get; private set; } = DefaultDurationMinutes;
 
+    /// <summary>
+    /// Estoque finito da comanda; null = ilimitado (padrão). O dono
+    /// define/repõe no editor do cardápio; o pedido baixa ao criar e
+    /// cancelar/recusar devolve (regras e lock na Application).
+    /// </summary>
+    public int? StockQuantity { get; private set; }
+
     /// <summary>Foto do item (URL /uploads/... ou absoluta); null = sem foto.</summary>
     public string? PhotoUrl { get; private set; }
     public DateTime CreatedAtUtc { get; private set; }
@@ -71,6 +85,15 @@ public class MenuItem
 
     public MenuCategory? Category { get; private set; }
     public ParkingLot? ParkingLot { get; private set; }
+    /// <summary>Grupos de adicionais do item (só dele, sem reuso).</summary>
+    public ICollection<MenuItemOptionGroup> OptionGroups { get; private set; } =
+        new List<MenuItemOptionGroup>();
+
+    /// <summary>
+    /// Esgotado para o cliente: dono desligou a disponibilidade OU o
+    /// estoque finito chegou a zero. Calculado, não é coluna.
+    /// </summary>
+    public bool IsSoldOut => !IsAvailable || StockQuantity == 0;
 
     /// <summary>Nome do item: 2–80 caracteres depois de aparar.</summary>
     public const int MinNameLength = 2;
@@ -83,11 +106,14 @@ public class MenuItem
     public const int DefaultDurationMinutes = 30;
     public const int MinDurationMinutes = 5;
     public const int MaxDurationMinutes = 480;
+    /// <summary>Teto do estoque finito (null = ilimitado).</summary>
+    public const int MaxStockQuantity = 100_000;
 
     public static MenuItem Create(Guid categoryId, Guid parkingLotId, string name,
         string? description, decimal price, bool isAvailable, bool isFeatured,
         int sortOrder, DateTime nowUtc,
-        int durationMinutes = DefaultDurationMinutes)
+        int durationMinutes = DefaultDurationMinutes,
+        int? stockQuantity = null)
     {
         if (categoryId == Guid.Empty)
             throw new DomainException("Categoria é obrigatória.");
@@ -95,17 +121,20 @@ public class MenuItem
             throw new DomainException("Local é obrigatório.");
         if (sortOrder < 0)
             throw new DomainException("Ordem do item não pode ser negativa.");
-        return new MenuItem(categoryId, parkingLotId, ValidateName(name),
+        var item = new MenuItem(categoryId, parkingLotId, ValidateName(name),
             ValidateDescription(description), ValidatePrice(price),
             isAvailable, isFeatured, sortOrder,
             DateTime.SpecifyKind(nowUtc, DateTimeKind.Utc),
             ValidateDuration(durationMinutes));
+        item.StockQuantity = ValidateStockQuantity(stockQuantity);
+        return item;
     }
 
     /// <summary>Edita os campos do item (categoria e ordem são métodos próprios).</summary>
     public void Update(string name, string? description, decimal price,
         bool isAvailable, bool isFeatured, DateTime nowUtc,
-        int? durationMinutes = null)
+        int? durationMinutes = null,
+        int? stockQuantity = null, bool clearStockQuantity = false)
     {
         Name = ValidateName(name);
         Description = ValidateDescription(description);
@@ -116,7 +145,60 @@ public class MenuItem
         // reseta o serviço para o padrão sem querer).
         if (durationMinutes is { } duration)
             DurationMinutes = ValidateDuration(duration);
+        // Estoque: omitido preserva; valor define/repõe;
+        // clearStockQuantity volta para ilimitado (null).
+        if (clearStockQuantity)
+            StockQuantity = null;
+        else if (stockQuantity is not null)
+            StockQuantity = ValidateStockQuantity(stockQuantity);
         UpdatedAtUtc = DateTime.SpecifyKind(nowUtc, DateTimeKind.Utc);
+    }
+
+    /// <summary>Define/repõe o estoque finito (null = ilimitado). Seed/ajuste.</summary>
+    public void SetStockQuantity(int? stockQuantity, DateTime nowUtc)
+    {
+        StockQuantity = ValidateStockQuantity(stockQuantity);
+        UpdatedAtUtc = DateTime.SpecifyKind(nowUtc, DateTimeKind.Utc);
+    }
+
+    /// <summary>
+    /// Baixa de estoque do pedido (Application já conferiu saldo com a
+    /// linha travada; aqui é a última trava: nunca fica negativo).
+    /// Item ilimitado não muda.
+    /// </summary>
+    public void DecreaseStock(int quantity, DateTime nowUtc)
+    {
+        if (StockQuantity is not { } stock)
+            return;
+        if (quantity < 0 || quantity > stock)
+            throw new DomainException(
+                $"\"{Name}\" não tem estoque suficiente para este pedido.");
+        StockQuantity = stock - quantity;
+        UpdatedAtUtc = DateTime.SpecifyKind(nowUtc, DateTimeKind.Utc);
+    }
+
+    /// <summary>
+    /// Devolução de estoque (cancelar/recusar, uma única vez — a
+    /// Application guarda a flag no pedido). Item que voltou a
+    /// ilimitado continua ilimitado; o teto evita estourar a coluna
+    /// se o dono repôs por cima da devolução.
+    /// </summary>
+    public void IncreaseStock(int quantity, DateTime nowUtc)
+    {
+        if (StockQuantity is not { } stock || quantity <= 0)
+            return;
+        StockQuantity = Math.Min(MaxStockQuantity, stock + quantity);
+        UpdatedAtUtc = DateTime.SpecifyKind(nowUtc, DateTimeKind.Utc);
+    }
+
+    public static int? ValidateStockQuantity(int? stockQuantity)
+    {
+        if (stockQuantity is { } stock
+            && stock is < 0 or > MaxStockQuantity)
+            throw new DomainException(
+                $"O estoque do item (stockQuantity) deve ser de 0 a " +
+                $"{MaxStockQuantity}, ou omitido para ilimitado.");
+        return stockQuantity;
     }
 
     /// <summary>Define a duração do serviço (seed/ajuste pontual).</summary>

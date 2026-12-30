@@ -126,6 +126,16 @@ public class NotificationService(
     public const string TypeMenuOrderRejected = "menuOrderRejected";
     public const string TypeMenuOrderCancelledByOwner =
         "menuOrderCancelledByOwner";
+    public const string TypeMenuOrderPaymentClaimed =
+        "menuOrderPaymentClaimed";
+    public const string TypeMenuOrderPaymentConfirmed =
+        "menuOrderPaymentConfirmed";
+    public const string TypeMenuOrderPaymentRefunded =
+        "menuOrderPaymentRefunded";
+    public const string TypeMenuOrderSplitPaymentClaimed =
+        "menuOrderSplitPaymentClaimed";
+    public const string TypeMenuOrderSplitPaymentConfirmed =
+        "menuOrderSplitPaymentConfirmed";
     public const string TypeAdminOwnerRequest = "adminOwnerRequest";
     public const string TypeAdminPlacePending = "adminPlacePending";
 
@@ -520,6 +530,69 @@ public class NotificationService(
             ReasonSuffix(reason),
             "/meus-pedidos", lot.Id, order.Id, cancellationToken);
 
+    /// <summary>Cliente avisou que pagou o Pix do pedido: avisa o dono para conferir.</summary>
+    public Task NotifyMenuOrderPaymentClaimedAsync(MenuOrder order,
+        ParkingLot lot, string customerName,
+        CancellationToken cancellationToken = default) =>
+        NotifyMenuOrderAsync(
+            recipientId: lot.OwnerId, authorId: order.UserId,
+            TypeMenuOrderPaymentClaimed,
+            $"Pix avisado em {lot.Name}",
+            $"{customerName} avisou que pagou {FormatMoney(order.Total)} " +
+            $"no Pix em {lot.Name}. Confira no seu banco e confirme em Pedidos.",
+            $"/meus-locais/{lot.Id}/pedidos", lot.Id, order.Id,
+            cancellationToken);
+
+    /// <summary>Dono confirmou o pagamento do pedido: avisa o cliente.</summary>
+    public Task NotifyMenuOrderPaymentConfirmedAsync(MenuOrder order,
+        ParkingLot lot, CancellationToken cancellationToken = default) =>
+        NotifyMenuOrderAsync(
+            recipientId: order.UserId, authorId: lot.OwnerId,
+            TypeMenuOrderPaymentConfirmed,
+            $"Pagamento confirmado em {lot.Name}",
+            $"{lot.Name} confirmou o pagamento de " +
+            $"{FormatMoney(order.Total)} do seu pedido. Obrigado!",
+            "/meus-pedidos", lot.Id, order.Id, cancellationToken);
+
+    /// <summary>Dono marcou estorno manual do pedido: avisa o cliente.</summary>
+    public Task NotifyMenuOrderPaymentRefundedAsync(MenuOrder order,
+        ParkingLot lot, CancellationToken cancellationToken = default) =>
+        NotifyMenuOrderAsync(
+            recipientId: order.UserId, authorId: lot.OwnerId,
+            TypeMenuOrderPaymentRefunded,
+            $"Estorno marcado em {lot.Name}",
+            $"{lot.Name} marcou como estornado o pagamento de " +
+            $"{FormatMoney(order.Total)} do seu pedido. Se o valor não " +
+            "voltar, fale com o atendente.",
+            "/meus-pedidos", lot.Id, order.Id, cancellationToken);
+
+    /// <summary>Cliente avisou que pagou uma parte da divisão: avisa o dono.</summary>
+    public Task NotifyMenuOrderSplitPaymentClaimedAsync(MenuOrder order,
+        ParkingLot lot, MenuOrderSplitPart part, string customerName,
+        CancellationToken cancellationToken = default) =>
+        NotifyMenuOrderAsync(
+            recipientId: lot.OwnerId, authorId: order.UserId,
+            TypeMenuOrderSplitPaymentClaimed,
+            $"Pix de parte avisado em {lot.Name}",
+            $"{customerName} avisou que pagou a parte {part.Index} " +
+            $"({FormatMoney(part.Amount)}) da conta dividida em " +
+            $"{lot.Name}. Confira no seu banco e confirme em Pedidos.",
+            $"/meus-locais/{lot.Id}/pedidos", lot.Id, order.Id,
+            cancellationToken, dedupeSuffix: part.Id.ToString());
+
+    /// <summary>Dono confirmou uma parte da divisão: avisa o cliente.</summary>
+    public Task NotifyMenuOrderSplitPaymentConfirmedAsync(MenuOrder order,
+        ParkingLot lot, MenuOrderSplitPart part,
+        CancellationToken cancellationToken = default) =>
+        NotifyMenuOrderAsync(
+            recipientId: order.UserId, authorId: lot.OwnerId,
+            TypeMenuOrderSplitPaymentConfirmed,
+            $"Parte confirmada em {lot.Name}",
+            $"{lot.Name} confirmou a parte {part.Index} " +
+            $"({FormatMoney(part.Amount)}) da conta dividida do seu pedido.",
+            "/meus-pedidos", lot.Id, order.Id, cancellationToken,
+            dedupeSuffix: part.Id.ToString());
+
     /// <summary>
     /// Núcleo dos avisos da comanda: mesmo desenho dos de reserva (um
     /// destinatário, nunca o autor, nunca conta bloqueada nem com a
@@ -527,7 +600,8 @@ public class NotificationService(
     /// </summary>
     private async Task NotifyMenuOrderAsync(Guid recipientId, Guid authorId,
         string type, string title, string body, string linkUrl, Guid placeId,
-        Guid orderId, CancellationToken cancellationToken)
+        Guid orderId, CancellationToken cancellationToken,
+        string? dedupeSuffix = null)
     {
         if (recipientId == authorId)
             return;
@@ -535,9 +609,14 @@ public class NotificationService(
         if (recipient is null || recipient.IsBlocked
             || !recipient.NotifyReservations)
             return;
+        // Dedupe por pedido+tipo; parte da divisão entra no sufixo
+        // para cada parte avisar uma vez, sem bloquear as outras.
+        var dedupeKey = dedupeSuffix is null
+            ? $"{type}:{orderId}"
+            : $"{type}:{orderId}:{dedupeSuffix}";
         await SaveAndPushAsync([UserNotification.Create(
             recipientId, type, CategoryReservations, title, body, linkUrl,
-            placeId, $"{type}:{orderId}", NowUtc())],
+            placeId, dedupeKey, NowUtc())],
             cancellationToken);
     }
 
