@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Parking.Application.Interfaces;
+using Parking.Application.Services;
 using Parking.Domain.Entities;
 
 namespace Parking.Infrastructure.Data.Seed;
@@ -21,7 +22,8 @@ public record DemoSeedResult(bool UserCreated, string DemoUserName,
     int CafesCreated = 0, int CafesAlreadyExisted = 0,
     int BeautyStudiosCreated = 0, int BeautyStudiosAlreadyExisted = 0,
     int IceCreamShopsCreated = 0, int IceCreamShopsAlreadyExisted = 0,
-    int StudioProfessionalsCreated = 0);
+    int StudioProfessionalsCreated = 0,
+    int MenuOrderTablesCreated = 0);
 
 /// <summary>
 /// Seed de demonstração: usuário dono demo + 32 locais fictícios — 12
@@ -53,6 +55,14 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
     public const string DemoName = "Locais de Exemplo";
     public const string DemoEmail = "demo@parking.local";
     public const string DemoPassword = "Parking123!";
+
+    /// <summary>
+    /// Código curto da comanda digital do quiosque de exemplo (seed só
+    /// em Development): conhecido de propósito para testar o pedido
+    /// pelo cardápio sem precisar gerar outro — nunca usar em local de
+    /// verdade. Documentado no README.
+    /// </summary>
+    public const string DemoMenuOrderCode = "MARE42";
 
     /// <summary>Nome da câmera pública de demonstração do seed.</summary>
     public const string DemoCameraName = "Câmera de demonstração";
@@ -257,6 +267,14 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
         var studioProfessionalsCreated =
             await SeedDemoStudioBookingAsync(demoLots, cancellationToken);
 
+        // Comanda digital de exemplo no primeiro quiosque: pedidos
+        // ligados (modo both), código conhecido de demonstração e 4
+        // mesas com QR. Só onde ainda não houver mesa nenhuma — rodar
+        // de novo não duplica nem religa o que o dono desligou. Sem
+        // pedido fictício nem aviso.
+        var menuOrderTablesCreated =
+            await SeedDemoMenuOrderingAsync(demoLots, cancellationToken);
+
         return new DemoSeedResult(userCreated, user.Name, created, alreadyExisted,
             amenitiesFilled,
             createdByType.GetValueOrDefault(PlaceType.Parking),
@@ -276,7 +294,7 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
             existingByType.GetValueOrDefault(PlaceType.BeautyStudio),
             createdByType.GetValueOrDefault(PlaceType.IceCreamShop),
             existingByType.GetValueOrDefault(PlaceType.IceCreamShop),
-            studioProfessionalsCreated);
+            studioProfessionalsCreated, menuOrderTablesCreated);
     }
 
     /// <summary>
@@ -1021,6 +1039,61 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
 
         await db.SaveChangesAsync(cancellationToken);
         return 2;
+    }
+
+    /// <summary>
+    /// Comanda digital de exemplo no primeiro quiosque: configuração
+    /// ligada no modo both, código conhecido
+    /// (<see cref="DemoMenuOrderCode"/>, só Development — o banco
+    /// guarda o hash, como no fluxo real) e 4 mesas ("Mesa 1".."Mesa
+    /// 4") com token de QR aleatório (o token em claro não é exibido:
+    /// para testar o QR, o dono demo regenera o token na tela e usa o
+    /// link novo; para testar rápido, o código conhecido basta). A
+    /// conta demo já é multi, então a trava Pro não barra. Idempotente:
+    /// só cria onde o quiosque ainda não tiver mesa nenhuma; rodar de
+    /// novo não duplica, não religa comanda desligada nem troca o
+    /// código que o dono já trocou. Nenhum pedido fictício nem aviso.
+    /// </summary>
+    private async Task<int> SeedDemoMenuOrderingAsync(
+        IReadOnlyList<(ParkingLot Lot, DemoLot Spec, int Index)> demoLots,
+        CancellationToken cancellationToken)
+    {
+        var target = demoLots
+            .FirstOrDefault(d => d.Spec.Type == PlaceType.BeachKiosk).Lot;
+        if (target is null)
+            return 0;
+        var alreadyHasTable = await db.MenuOrderTables.AnyAsync(
+            t => t.ParkingLotId == target.Id, cancellationToken);
+        if (alreadyHasTable)
+            return 0;
+
+        var now = DateTime.UtcNow;
+        var settings = await db.MenuOrderSettings.FirstOrDefaultAsync(
+            s => s.ParkingLotId == target.Id, cancellationToken);
+        if (settings is null)
+        {
+            settings = MenuOrderSettings.Create(target.Id, now);
+            db.MenuOrderSettings.Add(settings);
+        }
+        settings.Update(enabled: true, MenuOrderValidationModes.Both,
+            codeValidHours: null, now);
+        settings.SetCode(
+            MenuOrderService.HashCode(target.Id, DemoMenuOrderCode), now);
+
+        var tables = new List<MenuOrderTable>();
+        for (var number = 1; number <= 4; number++)
+        {
+            var token = Convert.ToBase64String(
+                    RandomNumberGenerator.GetBytes(32))
+                .TrimEnd('=').Replace('+', '-').Replace('/', '_');
+            tables.Add(MenuOrderTable.Create(target.Id, $"Mesa {number}",
+                MenuOrderService.HashToken(token), now));
+        }
+        // Via DbSet: mesa nova com Id já preenchido adicionada só pela
+        // navegação viraria Modified (lição dos horários).
+        db.MenuOrderTables.AddRange(tables);
+        await db.SaveChangesAsync(cancellationToken);
+        return tables.Count;
     }
 
     /// <summary>Imagens de exemplo embutidas no assembly, em ordem de nome.</summary>

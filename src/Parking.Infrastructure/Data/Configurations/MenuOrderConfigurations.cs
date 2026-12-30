@@ -1,0 +1,162 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using Parking.Domain.Entities;
+
+namespace Parking.Infrastructure.Data.Configurations;
+
+/// <summary>
+/// Comanda digital (pedido pelo cardápio com validação no local):
+/// configuração por local, mesas com token de QR (só hash), sessões de
+/// validação de presença e pedidos com snapshot de itens. FKs em
+/// cascata do local e da conta (excluir conta/local apaga a comanda
+/// junto) — sem multiple cascade paths porque conta → local é
+/// Restrict. TableId/MenuItemId dos pedidos e da sessão são
+/// denormalizados SEM FK de propósito: o histórico sobrevive à
+/// exclusão da mesa/item pelo snapshot, e FK ali criaria multiple
+/// cascade paths no SQL Server (local → pedido → item e local →
+/// categoria → item do cardápio → linha do pedido).
+/// </summary>
+public class MenuOrderSettingsConfiguration
+    : IEntityTypeConfiguration<MenuOrderSettings>
+{
+    public void Configure(EntityTypeBuilder<MenuOrderSettings> builder)
+    {
+        builder.ToTable("MenuOrderSettings");
+        builder.HasKey(s => s.ParkingLotId);
+        builder.Property(s => s.Enabled).IsRequired();
+        builder.Property(s => s.ValidationMode)
+            .HasMaxLength(MenuOrderSettings.MaxValidationModeLength)
+            .IsRequired();
+        builder.Property(s => s.CodeHash)
+            .HasMaxLength(MenuOrderSettings.MaxCodeHashLength);
+        builder.Property(s => s.CodeExpiresAtUtc);
+        builder.Property(s => s.CodeValidHours);
+        builder.Property(s => s.CreatedAtUtc).IsRequired();
+        builder.Property(s => s.UpdatedAtUtc).IsRequired();
+
+        builder.HasOne(s => s.ParkingLot)
+            .WithMany()
+            .HasForeignKey(s => s.ParkingLotId)
+            .OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
+public class MenuOrderTableConfiguration
+    : IEntityTypeConfiguration<MenuOrderTable>
+{
+    public void Configure(EntityTypeBuilder<MenuOrderTable> builder)
+    {
+        builder.ToTable("MenuOrderTables");
+        builder.HasKey(t => t.Id);
+        builder.Property(t => t.Name)
+            .HasMaxLength(MenuOrderTable.MaxNameLength).IsRequired();
+        builder.Property(t => t.TokenHash)
+            .HasMaxLength(MenuOrderTable.MaxTokenHashLength).IsRequired();
+        builder.Property(t => t.IsActive).IsRequired();
+        builder.Property(t => t.CreatedAtUtc).IsRequired();
+        builder.Property(t => t.UpdatedAtUtc).IsRequired();
+
+        // QR lido: mesa ativa do local pelo hash do token.
+        builder.HasIndex(t => new { t.ParkingLotId, t.TokenHash });
+        // Lista do dono na ordem de criação.
+        builder.HasIndex(t => new { t.ParkingLotId, t.CreatedAtUtc });
+
+        builder.HasOne(t => t.ParkingLot)
+            .WithMany()
+            .HasForeignKey(t => t.ParkingLotId)
+            .OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
+public class MenuOrderValidationConfiguration
+    : IEntityTypeConfiguration<MenuOrderValidation>
+{
+    public void Configure(EntityTypeBuilder<MenuOrderValidation> builder)
+    {
+        builder.ToTable("MenuOrderValidations");
+        builder.HasKey(v => v.Id);
+        builder.Property(v => v.Method)
+            .HasMaxLength(MenuOrderValidation.MaxMethodLength).IsRequired();
+        builder.Property(v => v.TableName)
+            .HasMaxLength(MenuOrderTable.MaxNameLength);
+        builder.Property(v => v.CredentialHash)
+            .HasMaxLength(MenuOrderValidation.MaxCredentialHashLength);
+        builder.Property(v => v.CreatedAtUtc).IsRequired();
+        builder.Property(v => v.ExpiresAtUtc).IsRequired();
+
+        // Sessões vigentes da conta no local (conferência a cada pedido).
+        builder.HasIndex(v => new { v.UserId, v.ParkingLotId, v.ExpiresAtUtc });
+        // Derrubar sessões ao excluir a mesa.
+        builder.HasIndex(v => v.TableId);
+
+        builder.HasOne(v => v.User)
+            .WithMany()
+            .HasForeignKey(v => v.UserId)
+            .OnDelete(DeleteBehavior.Cascade);
+        builder.HasOne(v => v.ParkingLot)
+            .WithMany()
+            .HasForeignKey(v => v.ParkingLotId)
+            .OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
+public class MenuOrderConfiguration : IEntityTypeConfiguration<MenuOrder>
+{
+    public void Configure(EntityTypeBuilder<MenuOrder> builder)
+    {
+        builder.ToTable("MenuOrders");
+        builder.HasKey(o => o.Id);
+        builder.Property(o => o.PlaceName)
+            .HasMaxLength(MenuOrder.MaxPlaceNameLength).IsRequired();
+        builder.Property(o => o.TableName)
+            .HasMaxLength(MenuOrder.MaxTableNameLength);
+        builder.Property(o => o.Status).HasMaxLength(20).IsRequired();
+        builder.Property(o => o.Note).HasMaxLength(MenuOrder.MaxNoteLength);
+        builder.Property(o => o.StatusReason)
+            .HasMaxLength(MenuOrder.MaxStatusReasonLength);
+        builder.Property(o => o.Total).HasPrecision(12, 2).IsRequired();
+        builder.Property(o => o.CreatedAtUtc).IsRequired();
+        builder.Property(o => o.UpdatedAtUtc).IsRequired();
+        builder.Property(o => o.DecidedAtUtc);
+
+        // Fila/histórico do dono e tetos anti-spam.
+        builder.HasIndex(o => new { o.ParkingLotId, o.Status, o.CreatedAtUtc });
+        builder.HasIndex(o => new { o.UserId, o.ParkingLotId, o.CreatedAtUtc });
+        // Meus pedidos (recentes primeiro).
+        builder.HasIndex(o => new { o.UserId, o.CreatedAtUtc });
+
+        builder.HasOne(o => o.ParkingLot)
+            .WithMany()
+            .HasForeignKey(o => o.ParkingLotId)
+            .OnDelete(DeleteBehavior.Cascade);
+        builder.HasOne(o => o.User)
+            .WithMany()
+            .HasForeignKey(o => o.UserId)
+            .OnDelete(DeleteBehavior.Cascade);
+        builder.HasMany(o => o.Items)
+            .WithOne(i => i.MenuOrder)
+            .HasForeignKey(i => i.MenuOrderId)
+            .OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
+public class MenuOrderItemConfiguration
+    : IEntityTypeConfiguration<MenuOrderItem>
+{
+    public void Configure(EntityTypeBuilder<MenuOrderItem> builder)
+    {
+        builder.ToTable("MenuOrderItems");
+        builder.HasKey(i => i.Id);
+        builder.Property(i => i.Name)
+            .HasMaxLength(MenuOrderItem.MaxNameLength).IsRequired();
+        builder.Property(i => i.UnitPrice).HasPrecision(10, 2).IsRequired();
+        builder.Property(i => i.Quantity).IsRequired();
+        builder.Property(i => i.Note)
+            .HasMaxLength(MenuOrderItem.MaxNoteLength);
+        // LineTotal é calculado (UnitPrice × Quantity), não coluna.
+        builder.Ignore(i => i.LineTotal);
+
+        builder.HasIndex(i => i.MenuOrderId);
+        builder.HasIndex(i => i.MenuItemId);
+    }
+}

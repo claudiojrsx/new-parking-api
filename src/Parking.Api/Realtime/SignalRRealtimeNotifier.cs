@@ -36,6 +36,12 @@ public class SignalRRealtimeNotifier(
         SendAsync(userId, RealtimeEvents.PointsChanged, payload,
             cancellationToken);
 
+    public Task NotifyMenuOrderChangedAsync(Guid userId,
+        MenuOrderChangedPayload payload,
+        CancellationToken cancellationToken = default) =>
+        SendAsync(userId, RealtimeEvents.MenuOrderChanged, payload,
+            cancellationToken);
+
     private async Task SendAsync(Guid userId, string eventName, object payload,
         CancellationToken cancellationToken)
     {

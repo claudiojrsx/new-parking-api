@@ -49,6 +49,12 @@ public abstract class ParkingDbContext(DbContextOptions options) : DbContext(opt
     public DbSet<StudioProfessionalWorkingHour> StudioProfessionalWorkingHours =>
         Set<StudioProfessionalWorkingHour>();
     public DbSet<StudioTimeBlock> StudioTimeBlocks => Set<StudioTimeBlock>();
+    public DbSet<MenuOrderSettings> MenuOrderSettings => Set<MenuOrderSettings>();
+    public DbSet<MenuOrderTable> MenuOrderTables => Set<MenuOrderTable>();
+    public DbSet<MenuOrderValidation> MenuOrderValidations =>
+        Set<MenuOrderValidation>();
+    public DbSet<MenuOrder> MenuOrders => Set<MenuOrder>();
+    public DbSet<MenuOrderItem> MenuOrderItems => Set<MenuOrderItem>();
 
     /// <summary>Provider em uso, para logs (migrations, health).</summary>
     public abstract DatabaseProvider Provider { get; }
@@ -100,6 +106,12 @@ public abstract class ParkingDbContext(DbContextOptions options) : DbContext(opt
                 .ToTable(table => table.HasCheckConstraint(
                     "CK_Users_PointsBalance_NonNegative",
                     "\"PointsBalance\" >= 0"));
+            // Idem para o dedupe do earn da comanda digital (um ganho
+            // por pedido entregue).
+            modelBuilder.Entity<PointTransaction>()
+                .HasIndex(t => t.MenuOrderId, "UX_PointTransactions_EarnMenuOrder")
+                .IsUnique()
+                .HasFilter("\"MenuOrderId\" IS NOT NULL AND \"Type\" = 'earn'");
         }
 
         if (Provider == DatabaseProvider.SqlServer)

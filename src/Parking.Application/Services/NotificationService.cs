@@ -40,6 +40,15 @@ namespace Parking.Application.Services;
 /// - ownerRequestApproved/Rejected, placeApproved/Rejected/Suspended
 ///   (decisions): decisões da administração para o solicitante/dono,
 ///   com o motivo quando houver (os e-mails existentes continuam).
+/// - menuOrderNew / menuOrderCancelledByCustomer (reservations):
+///   pedido novo da comanda digital e cancelamento pelo cliente → o
+///   dono do local. Link /meus-locais/{id}/pedidos.
+/// - menuOrderAccepted / menuOrderReady / menuOrderDelivered /
+///   menuOrderRejected / menuOrderCancelledByOwner (reservations):
+///   andamento do pedido → o cliente, com o motivo quando houver.
+///   Link /meus-pedidos. A categoria é a de reservas de propósito: é a
+///   preferência que o cliente/dono já conhece para "pedidos no local"
+///   e não exige coluna/preferência nova; dedupe por pedido+tipo.
 /// - adminOwnerRequest / adminPlacePending (admin): solicitação de
 ///   dono nova (cadastro como dono, visitante pedindo ou reenviando
 ///   após recusa) e local novo/reenvio aguardando aprovação → cada
@@ -108,6 +117,15 @@ public class NotificationService(
         "reservationCancelledByOwner";
     public const string TypeReservationRescheduled = "reservationRescheduled";
     public const string TypeReservationReminder = "reservationReminder";
+    public const string TypeMenuOrderNew = "menuOrderNew";
+    public const string TypeMenuOrderCancelledByCustomer =
+        "menuOrderCancelledByCustomer";
+    public const string TypeMenuOrderAccepted = "menuOrderAccepted";
+    public const string TypeMenuOrderReady = "menuOrderReady";
+    public const string TypeMenuOrderDelivered = "menuOrderDelivered";
+    public const string TypeMenuOrderRejected = "menuOrderRejected";
+    public const string TypeMenuOrderCancelledByOwner =
+        "menuOrderCancelledByOwner";
     public const string TypeAdminOwnerRequest = "adminOwnerRequest";
     public const string TypeAdminPlacePending = "adminPlacePending";
 
@@ -260,10 +278,10 @@ public class NotificationService(
         await SaveAndPushAsync([UserNotification.Create(
             earned.UserId, TypePointsEarned, CategoryPoints,
             $"Você ganhou {earned.Points} pontos!",
-            $"+{earned.Points} pontos pelo cupom usado em {earned.PlaceName}. " +
+            $"+{earned.Points} pontos {earned.ReasonText} em {earned.PlaceName}. " +
             "Veja seu saldo e as recompensas em Meus pontos.",
             "/meus-pontos", earned.PlaceId,
-            PointsEarnedDedupeKey(earned.ClaimId), NowUtc())],
+            earned.DedupeKey, NowUtc())],
             cancellationToken);
     }
 
@@ -418,6 +436,113 @@ public class NotificationService(
             placeId, $"{type}:{reservationId}", NowUtc())],
             cancellationToken);
     }
+
+    // ----- geração: comanda digital (pedido pelo cardápio) -----
+
+    /// <summary>Pedido novo da comanda: avisa o dono do local.</summary>
+    public Task NotifyMenuOrderCreatedAsync(MenuOrder order, ParkingLot lot,
+        string customerName, CancellationToken cancellationToken = default) =>
+        NotifyMenuOrderAsync(
+            recipientId: lot.OwnerId, authorId: order.UserId,
+            TypeMenuOrderNew,
+            $"Novo pedido em {lot.Name}",
+            $"{customerName} fez um pedido de {FormatMoney(order.Total)}" +
+            (order.TableName is { } table ? $" na {table}" : string.Empty) +
+            $" em {lot.Name}. Aceite ou recuse em Pedidos.",
+            $"/meus-locais/{lot.Id}/pedidos", lot.Id, order.Id,
+            cancellationToken);
+
+    /// <summary>Cliente cancelou o pedido (antes do aceite): avisa o dono.</summary>
+    public Task NotifyMenuOrderCancelledByCustomerAsync(MenuOrder order,
+        ParkingLot lot, string customerName,
+        CancellationToken cancellationToken = default) =>
+        NotifyMenuOrderAsync(
+            recipientId: lot.OwnerId, authorId: order.UserId,
+            TypeMenuOrderCancelledByCustomer,
+            $"Pedido cancelado em {lot.Name}",
+            $"{customerName} cancelou o pedido de " +
+            $"{FormatMoney(order.Total)} em {lot.Name}.",
+            $"/meus-locais/{lot.Id}/pedidos", lot.Id, order.Id,
+            cancellationToken);
+
+    /// <summary>Dono aceitou o pedido: avisa o cliente.</summary>
+    public Task NotifyMenuOrderAcceptedAsync(MenuOrder order, ParkingLot lot,
+        CancellationToken cancellationToken = default) =>
+        NotifyMenuOrderAsync(
+            recipientId: order.UserId, authorId: lot.OwnerId,
+            TypeMenuOrderAccepted,
+            $"Pedido aceito em {lot.Name}",
+            $"Seu pedido em {lot.Name} foi aceito e já está sendo " +
+            "preparado. Avisamos quando ficar pronto!",
+            "/meus-pedidos", lot.Id, order.Id, cancellationToken);
+
+    /// <summary>Pedido pronto: avisa o cliente.</summary>
+    public Task NotifyMenuOrderReadyAsync(MenuOrder order, ParkingLot lot,
+        CancellationToken cancellationToken = default) =>
+        NotifyMenuOrderAsync(
+            recipientId: order.UserId, authorId: lot.OwnerId,
+            TypeMenuOrderReady,
+            $"Pedido pronto em {lot.Name}",
+            $"Seu pedido em {lot.Name} está pronto. Bom apetite!",
+            "/meus-pedidos", lot.Id, order.Id, cancellationToken);
+
+    /// <summary>Pedido entregue: avisa o cliente.</summary>
+    public Task NotifyMenuOrderDeliveredAsync(MenuOrder order, ParkingLot lot,
+        CancellationToken cancellationToken = default) =>
+        NotifyMenuOrderAsync(
+            recipientId: order.UserId, authorId: lot.OwnerId,
+            TypeMenuOrderDelivered,
+            $"Pedido entregue em {lot.Name}",
+            $"Seu pedido em {lot.Name} foi entregue. Obrigado pela visita!",
+            "/meus-pedidos", lot.Id, order.Id, cancellationToken);
+
+    /// <summary>Dono recusou o pedido (com motivo): avisa o cliente.</summary>
+    public Task NotifyMenuOrderRejectedAsync(MenuOrder order, ParkingLot lot,
+        string? reason, CancellationToken cancellationToken = default) =>
+        NotifyMenuOrderAsync(
+            recipientId: order.UserId, authorId: lot.OwnerId,
+            TypeMenuOrderRejected,
+            $"Pedido recusado em {lot.Name}",
+            $"Seu pedido em {lot.Name} não pôde ser aceito." +
+            ReasonSuffix(reason) +
+            " Fale com o atendente ou tente de novo em Meus pedidos.",
+            "/meus-pedidos", lot.Id, order.Id, cancellationToken);
+
+    /// <summary>Dono cancelou o pedido (motivo opcional): avisa o cliente.</summary>
+    public Task NotifyMenuOrderCancelledByOwnerAsync(MenuOrder order,
+        ParkingLot lot, string? reason,
+        CancellationToken cancellationToken = default) =>
+        NotifyMenuOrderAsync(
+            recipientId: order.UserId, authorId: lot.OwnerId,
+            TypeMenuOrderCancelledByOwner,
+            $"Pedido cancelado em {lot.Name}",
+            $"Seu pedido em {lot.Name} foi cancelado pelo local." +
+            ReasonSuffix(reason),
+            "/meus-pedidos", lot.Id, order.Id, cancellationToken);
+
+    /// <summary>
+    /// Núcleo dos avisos da comanda: mesmo desenho dos de reserva (um
+    /// destinatário, nunca o autor, nunca conta bloqueada nem com a
+    /// preferência de reservas desligada; dedupe por pedido+tipo).
+    /// </summary>
+    private async Task NotifyMenuOrderAsync(Guid recipientId, Guid authorId,
+        string type, string title, string body, string linkUrl, Guid placeId,
+        Guid orderId, CancellationToken cancellationToken)
+    {
+        if (recipientId == authorId)
+            return;
+        var recipient = await users.GetByIdAsync(recipientId, cancellationToken);
+        if (recipient is null || recipient.IsBlocked
+            || !recipient.NotifyReservations)
+            return;
+        await SaveAndPushAsync([UserNotification.Create(
+            recipientId, type, CategoryReservations, title, body, linkUrl,
+            placeId, $"{type}:{orderId}", NowUtc())],
+            cancellationToken);
+    }
+
+    private static string FormatMoney(decimal value) =>
+        value.ToString("C", CultureInfo.GetCultureInfo("pt-BR"));
 
     /// <summary>Quando a reserva acontece, em português e no fuso de SP.</summary>
     private static string FormatWhen(DateTime startsAtUtc)
@@ -897,7 +1022,7 @@ public class NotificationService(
     private static string CouponExpiringDedupeKey(Guid claimId) =>
         $"couponExpiring:{claimId}";
 
-    private static string PointsEarnedDedupeKey(Guid claimId) =>
+    internal static string PointsEarnedDedupeKey(Guid claimId) =>
         $"pointsEarned:{claimId}";
 
     private static string FormatExpiry(DateTime endsAtUtc)

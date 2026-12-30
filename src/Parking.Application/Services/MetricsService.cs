@@ -27,11 +27,12 @@ public class MetricsService(
         TimeZoneInfo.FindSystemTimeZoneById("America/Sao_Paulo");
 
     // Códigos da API <-> enum do Domain (o Domain não conhece JSON).
-    // couponClaim/couponRedeem/reservationRequest NÃO estão aqui de
-    // propósito: são registrados só pelo servidor (CouponService, no
-    // claim/resgate de verdade; ReservationService, no pedido de
-    // reserva de verdade), e o endpoint público de eventos recusa
-    // esses tipos com 400 — senão qualquer um inflaria o painel na mão.
+    // couponClaim/couponRedeem/reservationRequest/menuOrder NÃO estão
+    // aqui de propósito: são registrados só pelo servidor
+    // (CouponService, no claim/resgate de verdade; ReservationService,
+    // no pedido de reserva de verdade; MenuOrderService, no pedido da
+    // comanda de verdade), e o endpoint público de eventos recusa esses
+    // tipos com 400 — senão qualquer um inflaria o painel na mão.
     private static readonly IReadOnlyDictionary<string, ParkingLotEventType> TypeByCode =
         new Dictionary<string, ParkingLotEventType>(StringComparer.OrdinalIgnoreCase)
         {
@@ -218,7 +219,8 @@ public class MetricsService(
         rows.Count(r => r.Type == ParkingLotEventType.CouponClaim),
         rows.Count(r => r.Type == ParkingLotEventType.CouponRedeem),
         rows.Count(r => r.Type == ParkingLotEventType.EventView),
-        rows.Count(r => r.Type == ParkingLotEventType.ReservationRequest));
+        rows.Count(r => r.Type == ParkingLotEventType.ReservationRequest),
+        rows.Count(r => r.Type == ParkingLotEventType.MenuOrder));
 
     private static MetricsVariationResponse Variation(
         MetricsTotalsResponse current, MetricsTotalsResponse previous) => new(
@@ -234,7 +236,8 @@ public class MetricsService(
         Percent(current.CouponClaims, previous.CouponClaims),
         Percent(current.CouponRedeems, previous.CouponRedeems),
         Percent(current.EventViews, previous.EventViews),
-        Percent(current.ReservationRequests, previous.ReservationRequests));
+        Percent(current.ReservationRequests, previous.ReservationRequests),
+        Percent(current.MenuOrders, previous.MenuOrders));
 
     private static double? Percent(int current, int previous)
     {
@@ -256,8 +259,8 @@ public class MetricsService(
         throw new ValidationException(
             "Tipo de evento inválido. Use searchImpression, detailView, directionsClick, " +
             "whatsAppClick, callClick, shareClick, favoriteClick, menuView, " +
-            "cameraView ou eventView. (couponClaim, couponRedeem e " +
-            "reservationRequest são registrados só pelo servidor.)");
+            "cameraView ou eventView. (couponClaim, couponRedeem, " +
+            "reservationRequest e menuOrder são registrados só pelo servidor.)");
     }
 
     private static void ValidateDays(int days)

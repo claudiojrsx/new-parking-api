@@ -15,6 +15,9 @@ public static class RealtimeEvents
 
     /// <summary>Saldo de pontos mudou (ganhou ou gastou).</summary>
     public const string PointsChanged = "pointsChanged";
+
+    /// <summary>Pedido da comanda digital criado ou com status mudado (cliente e dono).</summary>
+    public const string MenuOrderChanged = "menuOrderChanged";
 }
 
 /// <summary>
@@ -50,6 +53,18 @@ public record ReservationChangedPayload(
 public record PointsChangedPayload(int Balance);
 
 /// <summary>
+/// Payload de <see cref="RealtimeEvents.MenuOrderChanged"/>:
+/// { orderId, placeId, status } em camelCase. status é o código do
+/// pedido da comanda (received, accepted, ready, delivered, rejected,
+/// cancelled). O front recarrega a lista dele (fila do dono ou meus
+/// pedidos) ao receber.
+/// </summary>
+public record MenuOrderChangedPayload(
+    Guid OrderId,
+    Guid PlaceId,
+    string Status);
+
+/// <summary>
 /// Emissão de eventos de tempo real para UMA conta (todas as conexões
 /// dela: abas/aparelhos). A interface vive na Application sem depender
 /// de SignalR; a implementação (Parking.Api/Realtime) usa o hub
@@ -78,5 +93,10 @@ public interface IRealtimeNotifier
     /// <summary>Saldo de pontos novo da conta.</summary>
     Task NotifyPointsChangedAsync(Guid userId,
         PointsChangedPayload payload,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Pedido da comanda criado/mudado, para um dos lados dele.</summary>
+    Task NotifyMenuOrderChangedAsync(Guid userId,
+        MenuOrderChangedPayload payload,
         CancellationToken cancellationToken = default);
 }

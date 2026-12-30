@@ -49,6 +49,12 @@ public class PointTransactionConfiguration
             .HasFilter("[CouponClaimId] IS NOT NULL AND [Type] = 'spend'");
         // Pontos emitidos por campanha (área do dono).
         builder.HasIndex(t => new { t.CampaignId, t.Type });
+        // Dedupe do ganho da comanda: um earn por pedido entregue
+        // (MenuOrderId denormalizado sem FK; filtro do PostgreSQL é
+        // reescrito com aspas no ParkingDbContext).
+        builder.HasIndex(t => t.MenuOrderId, "UX_PointTransactions_EarnMenuOrder")
+            .IsUnique()
+            .HasFilter("[MenuOrderId] IS NOT NULL AND [Type] = 'earn'");
 
         builder.HasOne(t => t.User)
             .WithMany()

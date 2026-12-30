@@ -3110,3 +3110,171 @@ confirmar), cancelar e ver o slot voltar, remarcar pelo dono e ver o
 aviso no cliente; com dono Plus, conferir 403 ao criar profissional/
 ligar agenda e a reserva genérica funcionando; no seed local, abrir
 o Estúdio Beleza Serena Exemplo já com agenda no ar.
+
+## Comanda digital: pedido pelo cardápio com validação no local (30/12/2026)
+
+Pedido pelo cardápio para quem está no local, **v1 sem pagamento
+online** (o acerto é no balcão, como comanda de papel). Só tipos com
+comida: `beachKiosk`, `bar`, `pizzeria`, `cafe` e `iceCreamShop` —
+estacionamento e estúdio de beleza ficam fora (área do dono: 400 em
+português; público: 404, como o cardápio). É recurso **Pro/Multi** do
+dono: `planFeatures.menuOrdering` novo no perfil (admin tudo true,
+como sempre). **Grandfather**: ligar, configurar (modo, validade,
+código, mesas) e **aceitar** pedido exige Pro (403 nomeando o Pro);
+desligar/pausar, listar, excluir/desativar mesa, recusar/cancelar e
+concluir pedido já aceito (pronto/entregue) é sempre permitido — dono
+que caiu de plano não fica com comanda presa, mas pedido **novo** só
+entra com dono Pro/Multi. O cardápio em si continua sem trava nenhuma.
+
+**Desenho**
+
+- **Configuração por local** (`MenuOrderSettings`, uma linha por
+  local; sem linha = desligado): `enabled`, `validationMode`
+  (`code` | `tableQr` | `both`, padrão `both`) e o **código curto** do
+  local — 6 caracteres sem ambíguos (sem 0/O, 1/I/L), guardado só como
+  **hash PBKDF2-SHA256** (50 mil iterações, sal = id do local; código
+  curto com hash rápido cairia em força bruta offline se o banco
+  vazasse). O código em claro aparece **uma única vez**, na resposta
+  de gerar/trocar. Validade simples e configurável: `codeValidHours`
+  omitido preserva o atual; 1–168 define a validade dos códigos
+  gerados a partir daí; sem validade configurada, o código **vale até
+  o dono trocar**. Mudar as horas não encurta o código que já está
+  valendo. Trocar o código invalida o anterior e as sessões abertas
+  com ele, na hora.
+- **Mesas** (`MenuOrderTable`, teto **100/local**): nome/número do
+  dono (1–40, ex.: "Mesa 1", "Balcão"), ativa/inativa e **token opaco
+  de QR** (32 bytes aleatórios, guardado só como hash SHA-256). O
+  token em claro só aparece ao criar a mesa e ao regenerar;
+  **regenerar revoga o QR antigo na hora** (inclusive sessões abertas
+  com ele), desativar/excluir idem. Link do QR:
+  `/local/{id}?mesa={token}` (o front lê o parâmetro e valida).
+- **Validação de presença** (cliente logado): código certo, QR de
+  mesa ativa ou **reserva de mesa confirmada valendo agora** (começa
+  em até 30 min e ainda não terminou — libera automaticamente, sem
+  código; reserva para mais tarde não libera pedir de casa). Sucesso
+  abre **sessão de 4 horas** (`MenuOrderValidation`: conta + local +
+  mesa opcional + hash que validou). A cada pedido o servidor
+  **reconfere tudo**: sessão não expirada, modo atual permite o
+  método e código/token ainda é o atual — código trocado/expirado, QR
+  girado, mesa desativada/excluída e modo mudado derrubam a sessão
+  antes da hora. Tentativa errada tem freio: 10 falhas em 15 min por
+  conta+local travam novas tentativas por 15 min (em memória;
+  reiniciar a API zera — aceitável na v1). Dono não valida nem pede no
+  próprio local (400).
+- **Pedido** (`MenuOrder` + `MenuOrderItem`): itens do cardápio
+  **disponíveis e com preço maior que zero** — item **"consultar"
+  (preço 0) não entra**, com erro claro para pedir ao atendente
+  (decisão da v1: comanda precisa de total fechado). Snapshot de
+  nome/preço por linha (editar/excluir item depois não reescreve a
+  comanda), observação por item (até 200) e do pedido (até 300),
+  mesa congelada pelo nome quando a validação foi por QR. Tetos: 30
+  linhas, 20 por item, 100 no total; mesmo item+observação repetidos
+  fundem numa linha. Anti-spam por conta+local: **3 pedidos em aberto**
+  e **10 por hora**. Sem validação válida, o pedido é recusado (400
+  pedindo para validar). Pedido e decisões rodam em transação com
+  lock da linha do local (mesmo padrão das reservas).
+- **Status**: `received → accepted` (dono aceita/prepara) `→ ready →
+  delivered`; `rejected` com motivo obrigatório de received/accepted;
+  cliente cancela só em `received`; dono cancela de qualquer aberto
+  (motivo opcional, vai em `rejectionReason`). Transição inválida é
+  400 dizendo a situação atual. Dono lista **fila + histórico do dia**
+  (sem `date`: abertos de qualquer dia + finalizados de hoje no fuso
+  America/Sao_Paulo; com `date=YYYY-MM-DD`: só aquele dia; `status`
+  filtra por cima; abertos primeiro, mais antigos na frente). Cliente
+  lista os seus (recentes primeiro, teto 100).
+- **Avisos** reusam a central (categoria `reservations` — é a
+  preferência que dono/cliente já conhecem para pedidos no local, sem
+  coluna nova) + SignalR + Web Push pelo `SaveAndPushAsync` de sempre,
+  pós-commit: dono recebe `menuOrderNew` e
+  `menuOrderCancelledByCustomer` (link `/meus-locais/{id}/pedidos`);
+  cliente recebe `menuOrderAccepted/Ready/Delivered/Rejected/
+  CancelledByOwner` (link `/meus-pedidos`, motivo quando houver).
+  Evento SignalR novo **`menuOrderChanged`** `{ orderId, placeId,
+  status }` para os dois lados (sincronização de tela, independe da
+  preferência de avisos), no mesmo desenho do `reservationChanged`.
+- **Métrica `menuOrder`** no painel do dono (totais/variação/série
+  diária, campo `menuOrders`): registrada só pelo servidor, no pedido
+  de verdade, na mesma transação; o endpoint público de eventos recusa
+  o tipo. **Pontos: +10 ao cliente quando o dono marca entregue**,
+  pelo livro-razão de sempre (`PointTransactions.MenuOrderId`
+  denormalizado sem FK, índice único filtrado de dedupe por pedido —
+  entregar não credita duas vezes), com aviso `pointsEarned` e
+  `pointsChanged` pós-commit.
+
+**Contrato**
+
+- Dono (outro dono: 404; tipo sem comida: 400; sem plano: 403
+  nomeando o Pro onde exige):
+  `GET/PUT /parking-lots/{id}/menu-orders/settings`
+  `{ enabled, validationMode, codeValidHours? }` →
+  `{ enabled, validationMode, codeValidHours, hasCode,
+  codeExpiresAtUtc }` (código nunca volta aqui);
+  `POST .../menu-orders/settings/code/regenerate` →
+  `{ code, codeExpiresAtUtc }` (única vez que o código aparece);
+  `GET/POST /parking-lots/{id}/menu-order-tables`,
+  `PUT/DELETE .../menu-order-tables/{tableId}` (DELETE: 204) e
+  `POST .../menu-order-tables/{tableId}/regenerate-token` — criar e
+  regenerar devolvem `{ table, token, orderUrlPath }`, listar devolve
+  `{ items: [{ id, name, isActive, hasToken, createdAtUtc,
+  updatedAtUtc }] }` sem token;
+  `GET /parking-lots/{id}/menu-orders?status=&date=` → `{ items }`;
+  `POST .../menu-orders/{orderId}/accept|ready|deliver|reject{reason}|
+  cancel{reason?}` → pedido atualizado.
+- Público/cliente: `GET /public/parking-lots/{id}/menu-ordering` (sem
+  login, sem vazar código/token) → `{ enabled, validationMode,
+  unavailableReason?, tablesEnabled }` — `enabled` só quando dá para
+  pedir de verdade; `unavailableReason` é `disabled` (dono desligou)
+  → `plan` (fora do plano do dono) → `noMenu` (sem item pedível), nessa
+  ordem; `tablesEnabled` = modo permite QR e há mesa ativa.
+  `POST /public/parking-lots/{id}/menu-ordering/validate`
+  `{ code? | tableToken? }` (logado; vazio = tentar a reserva
+  confirmada) → `{ validUntilUtc, tableName? }`.
+  `POST /public/parking-lots/{id}/menu-orders`
+  `{ items: [{ menuItemId, quantity, note? }], note? }` → 201 pedido.
+  `GET /me/menu-orders` → `{ items }`;
+  `POST /me/menu-orders/{id}/cancel`.
+- Pedido: `{ id, placeId, placeName, tableName?, status,
+  items: [{ menuItemId, name, unitPrice, quantity, note, lineTotal }],
+  total, note, rejectionReason?, createdAtUtc, updatedAtUtc,
+  customerName }` — `customerName` só na área do dono (no cliente vem
+  null). Erros sempre `{ error }` em português, sem termo técnico.
+
+**Migration**: **`AddMenuOrdering`** nos dois providers (SQL Server
+`20261230193051`, PostgreSQL `20261230193109`; scripts idempotentes
+`database/AddMenuOrdering.sql` e
+`database/PostgresAddMenuOrdering.sql`) — cria `MenuOrderSettings`,
+`MenuOrderTables`, `MenuOrderValidations`, `MenuOrders` e
+`MenuOrderItems` (FKs em cascata do local/conta; `TableId`/
+`MenuItemId` denormalizados sem FK, snapshot preserva o histórico sem
+multiple cascade paths no SQL Server) e adiciona
+`PointTransactions.MenuOrderId` + índice único filtrado de dedupe.
+Sem variável nova; roda na subida no Render como as outras.
+
+**Seed demo** (só Development, idempotente): o primeiro quiosque de
+exemplo ganha a comanda ligada (modo `both`), **código de demonstração
+`MARE42`** (conhecido de propósito para testar sem gerar outro —
+nunca usar em local de verdade; o banco guarda o hash) e 4 mesas
+("Mesa 1".."Mesa 4", token aleatório — para testar o QR, regenerar o
+token na tela do dono demo e usar o link novo). Só onde ainda não
+houver mesa nenhuma: rodar de novo não duplica nem religa o que o
+dono desligou. Conta demo já é `multi`. Sem pedido fictício nem aviso.
+
+**Fora de escopo nesta etapa**: pagamento online/sinal, item
+"consultar" no pedido, chamar garçom, dividir conta, impressão de
+comanda, preferência de avisos própria para pedidos (reusa a de
+reservas) e freio de tentativas persistido/compartilhado entre
+instâncias.
+
+Preserve seu `appsettings.Development.json`, `wwwroot/uploads`,
+`.gitignore` e `render.yaml` ao substituir a pasta; commit/push nos
+dois repositórios (a migration roda na subida no Render). Roteiro de
+teste: com dono Pro num bar/quiosque com cardápio, ligar a comanda em
+Pedidos (modo both), gerar o código e criar 2 mesas (guardar o link
+do QR de uma); como cliente (outra conta), abrir o local, validar com
+o código, pedir 2 itens (um "consultar" tem que ser recusado) e ver o
+pedido na fila do dono com seu nome; dono aceita → pronto → entregue,
+conferindo os avisos no cliente e os +10 pontos em Meus pontos;
+validar pelo QR da mesa, regenerar o token e confirmar que o QR
+antigo parou; com dono Plus, conferir 403 ao ligar/aceitar e a lista
+abrindo; no seed local, abrir o primeiro quiosque de exemplo e pedir
+com o código `MARE42`.

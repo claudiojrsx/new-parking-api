@@ -30,7 +30,9 @@ public record MetricsTotalsResponse(
     /// <summary>Agenda de eventos do local aberta (eventView).</summary>
     int EventViews,
     /// <summary>Pedidos de reserva feitos (registrado pelo servidor no pedido).</summary>
-    int ReservationRequests)
+    int ReservationRequests,
+    /// <summary>Pedidos da comanda digital feitos (registrado pelo servidor no pedido).</summary>
+    int MenuOrders)
 {
     /// <summary>Cliques de intenção: como chegar + WhatsApp + ligar.</summary>
     public int ContactClicks => DirectionsClicks + WhatsAppClicks + CallClicks;
@@ -54,7 +56,8 @@ public record MetricsVariationResponse(
     double? CouponClaims,
     double? CouponRedeems,
     double? EventViews,
-    double? ReservationRequests);
+    double? ReservationRequests,
+    double? MenuOrders);
 
 /// <summary>Um dia da série diária (dia no fuso America/Sao_Paulo).</summary>
 public record MetricsDailyResponse(string Date, MetricsTotalsResponse Totals);

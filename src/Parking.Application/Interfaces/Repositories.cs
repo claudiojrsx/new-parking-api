@@ -924,3 +924,125 @@ public interface IStudioRepository
 
     Task SaveChangesAsync(CancellationToken cancellationToken = default);
 }
+
+/// <summary>
+/// Comanda digital (configuração, mesas, sessões de validação e
+/// pedidos): aqui é só acesso a dados + o lock da linha do local que
+/// serializa pedidos/decisões simultâneos, no mesmo padrão das
+/// reservas. A regra (tipo com comida, plano Pro, validação vigente,
+/// tetos anti-spam, transições) fica no MenuOrderService. Filhos novos
+/// entram via DbSet (Id já preenchido + navegação de pai rastreado
+/// viraria UPDATE em vez de INSERT — a lição dos horários da semana).
+/// </summary>
+public interface IMenuOrderRepository
+{
+    /// <summary>Configuração da comanda do local, rastreada; null = nunca configurou (desligado).</summary>
+    Task<MenuOrderSettings?> GetSettingsAsync(Guid parkingLotId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Marca configuração nova como inserção via DbSet.</summary>
+    void AddSettings(MenuOrderSettings settings);
+
+    /// <summary>Mesas do local, rastreadas, na ordem de criação.</summary>
+    Task<IReadOnlyList<MenuOrderTable>> ListTablesAsync(Guid parkingLotId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Mesa por id, rastreada; null se não existir (quem chama confere o local).</summary>
+    Task<MenuOrderTable?> GetTableAsync(Guid tableId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Mesa ativa do local pelo hash do token do QR, rastreada; null se não casar.</summary>
+    Task<MenuOrderTable?> GetActiveTableByTokenHashAsync(Guid parkingLotId,
+        string tokenHash, CancellationToken cancellationToken = default);
+
+    /// <summary>Quantas mesas o local tem (teto de 100).</summary>
+    Task<int> CountTablesAsync(Guid parkingLotId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Há mesa ativa no local? (tablesEnabled do estado público).</summary>
+    Task<bool> HasActiveTableAsync(Guid parkingLotId,
+        CancellationToken cancellationToken = default);
+
+    void AddTable(MenuOrderTable table);
+
+    void RemoveTable(MenuOrderTable table);
+
+    /// <summary>
+    /// Sessões de validação da conta no local ainda não expiradas,
+    /// rastreadas, recentes primeiro — quem chama reconfere método,
+    /// código/token atual e modo antes de aceitar o pedido.
+    /// </summary>
+    Task<IReadOnlyList<MenuOrderValidation>> ListValidationsAsync(
+        Guid userId, Guid parkingLotId, DateTime nowUtc,
+        CancellationToken cancellationToken = default);
+
+    void AddValidation(MenuOrderValidation validation);
+
+    /// <summary>Apaga as sessões de validação da mesa (excluir a mesa derruba quem validou nela).</summary>
+    Task RemoveValidationsOfTableAsync(Guid tableId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Reserva de mesa confirmada da conta no local valendo agora
+    /// (início até 30 min à frente e fim ainda no futuro), somente
+    /// leitura; null se não houver. É o que libera a comanda sem
+    /// código/QR para quem reservou.
+    /// </summary>
+    Task<Reservation?> GetConfirmedReservationNowAsync(Guid userId,
+        Guid parkingLotId, DateTime nowUtc,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Itens do cardápio do local pelos ids, somente leitura (snapshot do pedido).</summary>
+    Task<IReadOnlyList<MenuItem>> ListMenuItemsAsync(Guid parkingLotId,
+        IReadOnlyCollection<Guid> menuItemIds,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Local tem item pedível (disponível e preço maior que zero)?</summary>
+    Task<bool> HasOrderableMenuItemAsync(Guid parkingLotId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Pedido por id com itens, local e cliente, rastreado; null se não existir.</summary>
+    Task<MenuOrder?> GetOrderAsync(Guid orderId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Pedidos do local com itens e cliente, rastreados (fila/histórico do dono).</summary>
+    Task<IReadOnlyList<MenuOrder>> ListOrdersByLotAsync(Guid parkingLotId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Pedidos da conta com itens, rastreados, recentes primeiro (teto de quem chama).</summary>
+    Task<IReadOnlyList<MenuOrder>> ListOrdersByUserAsync(Guid userId,
+        int take, CancellationToken cancellationToken = default);
+
+    /// <summary>Pedidos em aberto da conta no local (teto anti-spam).</summary>
+    Task<int> CountOpenOrdersAsync(Guid userId, Guid parkingLotId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Pedidos da conta no local criados desde o instante dado (teto anti-spam por hora).</summary>
+    Task<int> CountOrdersSinceAsync(Guid userId, Guid parkingLotId,
+        DateTime sinceUtc, CancellationToken cancellationToken = default);
+
+    void AddOrder(MenuOrder order);
+
+    void AddOrderItems(IEnumerable<MenuOrderItem> items);
+
+    /// <summary>
+    /// Trava a linha do local até o fim da transação (mesmo lock das
+    /// reservas): serializa pedidos e decisões simultâneos do mesmo
+    /// local. False = local não existe. Exige transação aberta.
+    /// </summary>
+    Task<bool> LockLotAsync(Guid parkingLotId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Recarrega o pedido do banco no mesmo contexto (depois do lock).</summary>
+    Task ReloadOrderAsync(MenuOrder order,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Roda <paramref name="work"/> numa transação do banco (commit no
+    /// fim, rollback se lançar).
+    /// </summary>
+    Task<T> InTransactionAsync<T>(Func<Task<T>> work,
+        CancellationToken cancellationToken = default);
+
+    Task SaveChangesAsync(CancellationToken cancellationToken = default);
+}

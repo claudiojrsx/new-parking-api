@@ -60,6 +60,9 @@ builder.Services.AddScoped<ReservationService>();
 builder.Services.AddScoped<StudioBookingService>();
 builder.Services.AddScoped<PlaceWeatherService>();
 builder.Services.AddScoped<NightPlanService>();
+builder.Services.AddScoped<MenuOrderService>();
+// Freio de tentativas de validação da comanda (em memória, singleton).
+builder.Services.AddSingleton<MenuOrderAttemptLimiter>();
 // Cache em memória só para o limite anti-abuso dos eventos públicos
 // (contagem por IP, sem gravar IP em banco nenhum).
 builder.Services.AddMemoryCache();
@@ -309,6 +312,12 @@ if (seedRequested)
         ? $"Histórico de métricas de exemplo gerado: {result.EventsCreated} eventos dos últimos 30 dias " +
           "(só nos locais que ainda não tinham nenhum)."
         : "Histórico de métricas: todos os exemplos já tinham eventos, nada foi gerado de novo.");
+    Console.WriteLine(result.MenuOrderTablesCreated > 0
+        ? $"Comanda digital de exemplo ligada: {result.MenuOrderTablesCreated} mesa(s) " +
+          $"no primeiro quiosque de exemplo, código de demonstração " +
+          $"{DemoDataSeeder.DemoMenuOrderCode} (só Development; só onde ainda " +
+          "não havia mesa nenhuma, sem pedido fictício)."
+        : "Comanda digital de exemplo: o quiosque de exemplo já tinha mesas, nada foi criado de novo.");
     Console.WriteLine($"Para editar os exemplos, entre no front com {DemoDataSeeder.DemoEmail} / {DemoDataSeeder.DemoPassword} " +
                       "(conta de demonstração local — apague ou troque a senha antes de qualquer uso real).");
     return;

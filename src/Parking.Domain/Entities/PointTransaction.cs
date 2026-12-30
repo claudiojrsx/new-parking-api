@@ -16,7 +16,9 @@ namespace Parking.Domain.Entities;
 ///   validado/resgatado pelo dono rende +10 pontos, uma vez por claim. O
 ///   índice único filtrado (CouponClaimId) só dos earn garante o dedupe
 ///   no banco: revalidar (alreadyUsed) ou corrida de validação nunca
-///   credita duas vezes. Cupom anônimo usado não gera ponto.
+///   credita duas vezes. Cupom anônimo usado não gera ponto. Pedido da
+///   comanda digital entregue pelo dono rende os mesmos +10, uma vez por
+///   pedido (<see cref="MenuOrderId"/>, índice único filtrado próprio).
 /// - Gastar: campanha com <see cref="CouponCampaign.PointsCost"/> é
 ///   recompensa; pegar logado debita o custo na mesma transação do claim
 ///   (lock da linha do usuário serializa trocas simultâneas da mesma
@@ -40,7 +42,8 @@ public class PointTransaction
 
     private PointTransaction(Guid userId, string type, int points,
         string description, Guid? placeId, string? placeName,
-        Guid? campaignId, Guid? couponClaimId, DateTime createdAtUtc)
+        Guid? campaignId, Guid? couponClaimId, DateTime createdAtUtc,
+        Guid? menuOrderId = null)
     {
         Id = Guid.NewGuid();
         UserId = userId;
@@ -51,6 +54,7 @@ public class PointTransaction
         PlaceName = placeName;
         CampaignId = campaignId;
         CouponClaimId = couponClaimId;
+        MenuOrderId = menuOrderId;
         CreatedAtUtc = createdAtUtc;
     }
 
@@ -82,6 +86,16 @@ public class PointTransaction
     /// </summary>
     public Guid? CouponClaimId { get; private set; }
 
+    /// <summary>
+    /// Pedido da comanda digital que gerou o lançamento (só no earn de
+    /// pedido entregue). Denormalizado SEM FK, como PlaceId/CampaignId:
+    /// o histórico sobrevive à exclusão do local/conta do dono e a FK
+    /// criaria multiple cascade paths no SQL Server (conta → lançamento
+    /// e conta → pedido → lançamento). O dedupe é o índice único
+    /// filtrado sobre esta coluna.
+    /// </summary>
+    public Guid? MenuOrderId { get; private set; }
+
     public DateTime CreatedAtUtc { get; private set; }
 
     public User? User { get; private set; }
@@ -92,6 +106,9 @@ public class PointTransaction
 
     /// <summary>Pontos por cupom vinculado validado pelo dono (regra da v1).</summary>
     public const int EarnPointsPerRedeemedCoupon = 10;
+
+    /// <summary>Pontos por pedido da comanda digital entregue pelo dono.</summary>
+    public const int EarnPointsPerDeliveredMenuOrder = 10;
 
     public const int MaxTypeLength = 20;
     public const int MaxDescriptionLength = 300;
@@ -111,9 +128,17 @@ public class PointTransaction
         Create(userId, TypeSpend, points, description, placeId, placeName,
             campaignId, couponClaimId, createdAtUtc);
 
+    /// <summary>Ganho de pontos (pedido da comanda digital entregue).</summary>
+    public static PointTransaction EarnForMenuOrder(Guid userId, int points,
+        string description, Guid? placeId, string? placeName,
+        Guid menuOrderId, DateTime createdAtUtc) =>
+        Create(userId, TypeEarn, points, description, placeId, placeName,
+            campaignId: null, couponClaimId: null, createdAtUtc, menuOrderId);
+
     private static PointTransaction Create(Guid userId, string type, int points,
         string description, Guid? placeId, string? placeName,
-        Guid? campaignId, Guid? couponClaimId, DateTime createdAtUtc)
+        Guid? campaignId, Guid? couponClaimId, DateTime createdAtUtc,
+        Guid? menuOrderId = null)
     {
         if (userId == Guid.Empty)
             throw new DomainException("Usuário é obrigatório.");
@@ -128,6 +153,6 @@ public class PointTransaction
         return new PointTransaction(userId, type, points, description.Trim(),
             placeId, string.IsNullOrWhiteSpace(placeName) ? null : placeName.Trim(),
             campaignId, couponClaimId,
-            DateTime.SpecifyKind(createdAtUtc, DateTimeKind.Utc));
+            DateTime.SpecifyKind(createdAtUtc, DateTimeKind.Utc), menuOrderId);
     }
 }

@@ -41,6 +41,12 @@ public enum ParkingLotEventType
     /// endpoint público de eventos recusa este tipo.
     /// </summary>
     ReservationRequest = 13,
+    /// <summary>
+    /// Cliente fez um pedido pela comanda digital (menuOrder nas
+    /// métricas). Registrado só pelo servidor, no pedido de verdade —
+    /// o endpoint público de eventos recusa este tipo.
+    /// </summary>
+    MenuOrder = 14,
 }
 
 /// <summary>

@@ -239,6 +239,220 @@ namespace Parking.Infrastructure.Data.Migrations.Postgres
                     b.ToTable("MenuItems", (string)null);
                 });
 
+            modelBuilder.Entity("Parking.Domain.Entities.MenuOrder", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("DecidedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<Guid>("ParkingLotId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("PlaceName")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<string>("StatusReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<Guid?>("TableId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("TableName")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<decimal>("Total")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "CreatedAtUtc");
+
+                    b.HasIndex("ParkingLotId", "Status", "CreatedAtUtc");
+
+                    b.HasIndex("UserId", "ParkingLotId", "CreatedAtUtc");
+
+                    b.ToTable("MenuOrders", (string)null);
+                });
+
+            modelBuilder.Entity("Parking.Domain.Entities.MenuOrderItem", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("MenuItemId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("MenuOrderId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<int>("Quantity")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal>("UnitPrice")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("numeric(10,2)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MenuItemId");
+
+                    b.HasIndex("MenuOrderId");
+
+                    b.ToTable("MenuOrderItems", (string)null);
+                });
+
+            modelBuilder.Entity("Parking.Domain.Entities.MenuOrderSettings", b =>
+                {
+                    b.Property<Guid>("ParkingLotId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("CodeExpiresAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CodeHash")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<int?>("CodeValidHours")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ValidationMode")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.HasKey("ParkingLotId");
+
+                    b.ToTable("MenuOrderSettings", (string)null);
+                });
+
+            modelBuilder.Entity("Parking.Domain.Entities.MenuOrderTable", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<Guid>("ParkingLotId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("TokenHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ParkingLotId", "CreatedAtUtc");
+
+                    b.HasIndex("ParkingLotId", "TokenHash");
+
+                    b.ToTable("MenuOrderTables", (string)null);
+                });
+
+            modelBuilder.Entity("Parking.Domain.Entities.MenuOrderValidation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CredentialHash")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<DateTime>("ExpiresAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Method")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<Guid>("ParkingLotId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("TableId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("TableName")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ParkingLotId");
+
+                    b.HasIndex("TableId");
+
+                    b.HasIndex("UserId", "ParkingLotId", "ExpiresAtUtc");
+
+                    b.ToTable("MenuOrderValidations", (string)null);
+                });
+
             modelBuilder.Entity("Parking.Domain.Entities.OpeningHour", b =>
                 {
                     b.Property<Guid>("Id")
@@ -634,6 +848,9 @@ namespace Parking.Infrastructure.Data.Migrations.Postgres
                         .HasMaxLength(300)
                         .HasColumnType("character varying(300)");
 
+                    b.Property<Guid?>("MenuOrderId")
+                        .HasColumnType("uuid");
+
                     b.Property<Guid?>("PlaceId")
                         .HasColumnType("uuid");
 
@@ -661,6 +878,10 @@ namespace Parking.Infrastructure.Data.Migrations.Postgres
                     b.HasIndex(new[] { "CouponClaimId" }, "UX_PointTransactions_EarnClaim")
                         .IsUnique()
                         .HasFilter("\"CouponClaimId\" IS NOT NULL AND \"Type\" = 'earn'");
+
+                    b.HasIndex(new[] { "MenuOrderId" }, "UX_PointTransactions_EarnMenuOrder")
+                        .IsUnique()
+                        .HasFilter("\"MenuOrderId\" IS NOT NULL AND \"Type\" = 'earn'");
 
                     b.HasIndex(new[] { "CouponClaimId" }, "UX_PointTransactions_SpendClaim")
                         .IsUnique()
@@ -1308,6 +1529,77 @@ namespace Parking.Infrastructure.Data.Migrations.Postgres
                     b.Navigation("ParkingLot");
                 });
 
+            modelBuilder.Entity("Parking.Domain.Entities.MenuOrder", b =>
+                {
+                    b.HasOne("Parking.Domain.Entities.ParkingLot", "ParkingLot")
+                        .WithMany()
+                        .HasForeignKey("ParkingLotId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Parking.Domain.Entities.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("ParkingLot");
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("Parking.Domain.Entities.MenuOrderItem", b =>
+                {
+                    b.HasOne("Parking.Domain.Entities.MenuOrder", "MenuOrder")
+                        .WithMany("Items")
+                        .HasForeignKey("MenuOrderId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("MenuOrder");
+                });
+
+            modelBuilder.Entity("Parking.Domain.Entities.MenuOrderSettings", b =>
+                {
+                    b.HasOne("Parking.Domain.Entities.ParkingLot", "ParkingLot")
+                        .WithMany()
+                        .HasForeignKey("ParkingLotId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("ParkingLot");
+                });
+
+            modelBuilder.Entity("Parking.Domain.Entities.MenuOrderTable", b =>
+                {
+                    b.HasOne("Parking.Domain.Entities.ParkingLot", "ParkingLot")
+                        .WithMany()
+                        .HasForeignKey("ParkingLotId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("ParkingLot");
+                });
+
+            modelBuilder.Entity("Parking.Domain.Entities.MenuOrderValidation", b =>
+                {
+                    b.HasOne("Parking.Domain.Entities.ParkingLot", "ParkingLot")
+                        .WithMany()
+                        .HasForeignKey("ParkingLotId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Parking.Domain.Entities.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("ParkingLot");
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("Parking.Domain.Entities.OpeningHour", b =>
                 {
                     b.HasOne("Parking.Domain.Entities.ParkingLot", "ParkingLot")
@@ -1573,6 +1865,11 @@ namespace Parking.Infrastructure.Data.Migrations.Postgres
                 });
 
             modelBuilder.Entity("Parking.Domain.Entities.MenuCategory", b =>
+                {
+                    b.Navigation("Items");
+                });
+
+            modelBuilder.Entity("Parking.Domain.Entities.MenuOrder", b =>
                 {
                     b.Navigation("Items");
                 });

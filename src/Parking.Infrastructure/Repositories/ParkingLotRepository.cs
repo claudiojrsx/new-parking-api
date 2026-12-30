@@ -193,6 +193,20 @@ public class ParkingLotRepository(ParkingDbContext db) : IParkingLotRepository
         await db.Reservations
             .Where(reservation => reservation.ParkingLotId == parkingLotId)
             .ExecuteDeleteAsync(cancellationToken);
+        // Comanda digital: pedidos (itens caem em cascata), sessões de
+        // validação, mesas e configuração do local.
+        await db.MenuOrders
+            .Where(order => order.ParkingLotId == parkingLotId)
+            .ExecuteDeleteAsync(cancellationToken);
+        await db.MenuOrderValidations
+            .Where(validation => validation.ParkingLotId == parkingLotId)
+            .ExecuteDeleteAsync(cancellationToken);
+        await db.MenuOrderTables
+            .Where(table => table.ParkingLotId == parkingLotId)
+            .ExecuteDeleteAsync(cancellationToken);
+        await db.MenuOrderSettings
+            .Where(settings => settings.ParkingLotId == parkingLotId)
+            .ExecuteDeleteAsync(cancellationToken);
         await db.StudioTimeBlocks
             .Where(block => block.ParkingLotId == parkingLotId)
             .ExecuteDeleteAsync(cancellationToken);

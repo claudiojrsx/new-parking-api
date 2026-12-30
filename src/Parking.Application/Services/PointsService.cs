@@ -17,6 +17,10 @@ namespace Parking.Application.Services;
 ///   no banco garante o dedupe mesmo em corrida; revalidar
 ///   (alreadyUsed) não credita de novo e cupom anônimo usado não gera
 ///   ponto nenhum. Vale também para cupom-recompensa usado depois.
+/// - Ganhar também: pedido da comanda digital entregue pelo dono rende
+///   os mesmos +10, uma vez por pedido (índice único filtrado sobre
+///   MenuOrderId) — quem pede no próprio local não ganha (a comanda nem
+///   aceita pedido do dono).
 /// - Gastar: campanha com pointsCost é recompensa; pegar logado debita
 ///   o custo na mesma transação do claim. Sem saldo é 400 dizendo
 ///   quantos faltam e nada é debitado nem pego. Sem reembolso
@@ -97,7 +101,43 @@ public class PointsService(
             lot.Id, lot.Name, campaign.Id, claim.Id, nowUtc));
 
         return new PointsEarnedInfo(userId, lot.Id, lot.Name, lot.OwnerId,
-            claim.Id, earned, user.PointsBalance);
+            earned, user.PointsBalance,
+            NotificationService.PointsEarnedDedupeKey(claim.Id),
+            "pelo cupom usado");
+    }
+
+    /// <summary>
+    /// Credita os +10 de um pedido da comanda digital que o dono acabou
+    /// de marcar como entregue. Chamado pelo MenuOrderService DENTRO da
+    /// transação da entrega (depois do lock do local): trava a linha do
+    /// cliente, relê o saldo, credita e lança o earn — entrega + saldo
+    /// + lançamento atômicos, e o índice único por pedido impede
+    /// crédito dobrado. Devolve as informações para o aviso
+    /// pointsEarned pós-commit, ou null se a conta sumiu no caminho.
+    /// </summary>
+    public async Task<PointsEarnedInfo?> EarnForDeliveredMenuOrderAsync(
+        MenuOrder order, ParkingLot lot, DateTime nowUtc,
+        CancellationToken cancellationToken = default)
+    {
+        if (order.UserId == lot.OwnerId)
+            return null; // dono não ganha ponto no próprio local
+        if (!await points.LockUserAsync(order.UserId, cancellationToken))
+            return null;
+        var user = await points.ReloadUserAsync(order.UserId, cancellationToken);
+        if (user is null)
+            return null;
+
+        var earned = PointTransaction.EarnPointsPerDeliveredMenuOrder;
+        user.CreditPoints(earned);
+        // Via DbSet, não só pela navegação (lição dos horários).
+        points.Add(PointTransaction.EarnForMenuOrder(
+            order.UserId, earned, $"Pedido entregue em {lot.Name}",
+            lot.Id, lot.Name, order.Id, nowUtc));
+
+        return new PointsEarnedInfo(order.UserId, lot.Id, lot.Name,
+            lot.OwnerId, earned, user.PointsBalance,
+            $"pointsEarned:menuOrder:{order.Id}",
+            "pelo pedido entregue");
     }
 
     /// <summary>
@@ -199,10 +239,12 @@ public class PointsService(
 }
 
 /// <summary>
-/// Ganho de pontos confirmado na validação, para o aviso pointsEarned
+/// Ganho de pontos confirmado (cupom validado ou pedido da comanda
+/// entregue), para o aviso pointsEarned
 /// e o pointsChanged (tempo real) serem emitidos depois do commit da
 /// transação (aviso/push nunca desfazem o resgate — mesmo padrão dos
 /// outros avisos da central). NewBalance é o saldo já com o crédito.
 /// </summary>
 public record PointsEarnedInfo(Guid UserId, Guid PlaceId, string PlaceName,
-    Guid PlaceOwnerId, Guid ClaimId, int Points, int NewBalance);
+    Guid PlaceOwnerId, int Points, int NewBalance, string DedupeKey,
+    string ReasonText);
