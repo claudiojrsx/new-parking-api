@@ -833,5 +833,94 @@ public interface IReservationRepository
     Task<T> InTransactionAsync<T>(Func<Task<T>> work,
         CancellationToken cancellationToken = default);
 
+/// <summary>
+    /// Agendamentos de estúdio CONFIRMADOS da conta começando na janela
+    /// (fromUtc, toUtc], com o local carregado, somente leitura — é a
+    /// fonte do lembrete preguiçoso da central de alertas
+    /// (reservationReminder, ver NotificationService).
+    /// </summary>
+    Task<IReadOnlyList<Reservation>> ListConfirmedStudioStartingBetweenAsync(
+        Guid userId, DateTime fromUtc, DateTime toUtc,
+        CancellationToken cancellationToken = default);
+
+    Task SaveChangesAsync(CancellationToken cancellationToken = default);
+}
+
+/// <summary>
+/// Agenda de verdade do estúdio de beleza: profissionais (com serviços
+/// que atendem e jornada), bloqueios e a limpeza dos vínculos quando
+/// serviço/categoria/profissional é excluído. A regra de quando
+/// aceitar (grade, plano, posse) fica no StudioBookingService/
+/// ReservationService; aqui é só acesso a dados. Filhos novos entram
+/// via DbSet (Id já preenchido + navegação de pai rastreado viraria
+/// UPDATE em vez de INSERT — a lição dos horários da semana).
+/// </summary>
+public interface IStudioRepository
+{
+    /// <summary>
+    /// Profissionais do local com serviços e jornada, rastreados e por
+    /// sortOrder (área do dono e leitura pública filtram depois).
+    /// </summary>
+    Task<IReadOnlyList<StudioProfessional>> ListProfessionalsAsync(
+        Guid parkingLotId, CancellationToken cancellationToken = default);
+
+    /// <summary>Profissional por id com serviços/jornada, rastreado; null se não existir.</summary>
+    Task<StudioProfessional?> GetProfessionalAsync(Guid professionalId,
+        CancellationToken cancellationToken = default);
+
+    void AddProfessional(StudioProfessional professional);
+
+    /// <summary>Remove o profissional (serviços/jornada caem em cascata).</summary>
+    void RemoveProfessional(StudioProfessional professional);
+
+    void AddProfessionalService(StudioProfessionalService link);
+
+    void RemoveProfessionalService(StudioProfessionalService link);
+
+    void AddWorkingHour(StudioProfessionalWorkingHour hour);
+
+    void RemoveWorkingHour(StudioProfessionalWorkingHour hour);
+
+    /// <summary>Bloqueios do local com o profissional carregado, rastreados.</summary>
+    Task<IReadOnlyList<StudioTimeBlock>> ListBlocksAsync(Guid parkingLotId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Bloqueio por id, rastreado; null se não existir.</summary>
+    Task<StudioTimeBlock?> GetBlockAsync(Guid blockId,
+        CancellationToken cancellationToken = default);
+
+    void AddBlock(StudioTimeBlock block);
+
+    void RemoveBlock(StudioTimeBlock block);
+
+    /// <summary>
+    /// Apaga os vínculos profissional↔serviço dos serviços dados
+    /// (excluir item/categoria do cardápio: a FK do join é Restrict,
+    /// então a limpeza é explícita). ExecuteDelete, sem rastrear.
+    /// </summary>
+    Task RemoveServiceLinksAsync(IReadOnlyCollection<Guid> menuItemIds,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Desvincula agendamentos dos serviços dados (ServiceId vira null;
+    /// o snapshot fica). No PostgreSQL o SET NULL da FK faria isso; no
+    /// SQL Server a FK é Restrict (multiple cascade paths) e quem
+    /// desvincula é esta chamada, antes de excluir o serviço.
+    /// </summary>
+    Task DetachReservationsFromServicesAsync(
+        IReadOnlyCollection<Guid> menuItemIds,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Desvincula agendamentos do profissional (ProfessionalId vira
+    /// null; o snapshot fica) — mesmo motivo do método acima.
+    /// </summary>
+    Task DetachReservationsFromProfessionalAsync(Guid professionalId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Apaga os bloqueios só daquele profissional (exclusão dele).</summary>
+    Task RemoveBlocksOfProfessionalAsync(Guid professionalId,
+        CancellationToken cancellationToken = default);
+
     Task SaveChangesAsync(CancellationToken cancellationToken = default);
 }

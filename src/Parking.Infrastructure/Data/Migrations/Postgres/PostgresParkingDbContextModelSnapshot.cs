@@ -197,6 +197,11 @@ namespace Parking.Infrastructure.Data.Migrations.Postgres
                         .HasMaxLength(300)
                         .HasColumnType("character varying(300)");
 
+                    b.Property<int>("DurationMinutes")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(30);
+
                     b.Property<bool>("IsAvailable")
                         .HasColumnType("boolean");
 
@@ -362,6 +367,26 @@ namespace Parking.Infrastructure.Data.Migrations.Postgres
 
                     b.Property<DateTime?>("ReviewedAtUtc")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("StudioAutoConfirm")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true);
+
+                    b.Property<bool>("StudioBookingEnabled")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
+                    b.Property<int>("StudioMinLeadMinutes")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(60);
+
+                    b.Property<int>("StudioSlotStepMinutes")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(30);
 
                     b.Property<DateTime?>("SubmittedAtUtc")
                         .HasColumnType("timestamp with time zone");
@@ -755,6 +780,27 @@ namespace Parking.Infrastructure.Data.Migrations.Postgres
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)");
 
+                    b.Property<Guid?>("ProfessionalId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ProfessionalName")
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<int?>("ServiceDurationMinutes")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid?>("ServiceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ServiceName")
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<decimal?>("ServicePrice")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("numeric(10,2)");
+
                     b.Property<DateTime>("StartsAtUtc")
                         .HasColumnType("timestamp with time zone");
 
@@ -774,6 +820,10 @@ namespace Parking.Infrastructure.Data.Migrations.Postgres
                         .HasColumnType("uuid");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("ServiceId");
+
+                    b.HasIndex("ProfessionalId", "StartsAtUtc");
 
                     b.HasIndex("Status", "StartsAtUtc");
 
@@ -843,6 +893,124 @@ namespace Parking.Infrastructure.Data.Migrations.Postgres
                     b.HasIndex("ParkingLotId", "IsHidden", "CreatedAtUtc");
 
                     b.ToTable("Reviews", (string)null);
+                });
+
+            modelBuilder.Entity("Parking.Domain.Entities.StudioProfessional", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<Guid>("ParkingLotId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("PhotoUrl")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ParkingLotId", "SortOrder");
+
+                    b.ToTable("StudioProfessionals", (string)null);
+                });
+
+            modelBuilder.Entity("Parking.Domain.Entities.StudioProfessionalService", b =>
+                {
+                    b.Property<Guid>("ProfessionalId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("MenuItemId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("ProfessionalId", "MenuItemId");
+
+                    b.HasIndex("MenuItemId");
+
+                    b.ToTable("StudioProfessionalServices", (string)null);
+                });
+
+            modelBuilder.Entity("Parking.Domain.Entities.StudioProfessionalWorkingHour", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<TimeOnly?>("ClosesAt")
+                        .HasColumnType("time without time zone");
+
+                    b.Property<int>("DayOfWeek")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("Is24Hours")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("IsClosed")
+                        .HasColumnType("boolean");
+
+                    b.Property<TimeOnly?>("OpensAt")
+                        .HasColumnType("time without time zone");
+
+                    b.Property<Guid>("ProfessionalId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProfessionalId", "DayOfWeek")
+                        .IsUnique();
+
+                    b.ToTable("StudioProfessionalWorkingHours", (string)null);
+                });
+
+            modelBuilder.Entity("Parking.Domain.Entities.StudioTimeBlock", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("EndsAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("ParkingLotId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ProfessionalId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<DateTime>("StartsAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProfessionalId");
+
+                    b.HasIndex("ParkingLotId", "StartsAtUtc");
+
+                    b.ToTable("StudioTimeBlocks", (string)null);
                 });
 
             modelBuilder.Entity("Parking.Domain.Entities.User", b =>
@@ -1265,6 +1433,16 @@ namespace Parking.Infrastructure.Data.Migrations.Postgres
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("Parking.Domain.Entities.StudioProfessional", "Professional")
+                        .WithMany()
+                        .HasForeignKey("ProfessionalId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("Parking.Domain.Entities.MenuItem", "Service")
+                        .WithMany()
+                        .HasForeignKey("ServiceId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("Parking.Domain.Entities.User", "User")
                         .WithMany()
                         .HasForeignKey("UserId")
@@ -1272,6 +1450,10 @@ namespace Parking.Infrastructure.Data.Migrations.Postgres
                         .IsRequired();
 
                     b.Navigation("ParkingLot");
+
+                    b.Navigation("Professional");
+
+                    b.Navigation("Service");
 
                     b.Navigation("User");
                 });
@@ -1292,6 +1474,65 @@ namespace Parking.Infrastructure.Data.Migrations.Postgres
                     b.Navigation("ParkingLot");
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("Parking.Domain.Entities.StudioProfessional", b =>
+                {
+                    b.HasOne("Parking.Domain.Entities.ParkingLot", "ParkingLot")
+                        .WithMany()
+                        .HasForeignKey("ParkingLotId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("ParkingLot");
+                });
+
+            modelBuilder.Entity("Parking.Domain.Entities.StudioProfessionalService", b =>
+                {
+                    b.HasOne("Parking.Domain.Entities.MenuItem", "MenuItem")
+                        .WithMany()
+                        .HasForeignKey("MenuItemId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Parking.Domain.Entities.StudioProfessional", "Professional")
+                        .WithMany("Services")
+                        .HasForeignKey("ProfessionalId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("MenuItem");
+
+                    b.Navigation("Professional");
+                });
+
+            modelBuilder.Entity("Parking.Domain.Entities.StudioProfessionalWorkingHour", b =>
+                {
+                    b.HasOne("Parking.Domain.Entities.StudioProfessional", "Professional")
+                        .WithMany("WorkingHours")
+                        .HasForeignKey("ProfessionalId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Professional");
+                });
+
+            modelBuilder.Entity("Parking.Domain.Entities.StudioTimeBlock", b =>
+                {
+                    b.HasOne("Parking.Domain.Entities.ParkingLot", "ParkingLot")
+                        .WithMany()
+                        .HasForeignKey("ParkingLotId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Parking.Domain.Entities.StudioProfessional", "Professional")
+                        .WithMany()
+                        .HasForeignKey("ProfessionalId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("ParkingLot");
+
+                    b.Navigation("Professional");
                 });
 
             modelBuilder.Entity("Parking.Domain.Entities.UserFavorite", b =>
@@ -1351,6 +1592,13 @@ namespace Parking.Infrastructure.Data.Migrations.Postgres
                     b.Navigation("PriceTable");
 
                     b.Navigation("WeeklyHours");
+                });
+
+            modelBuilder.Entity("Parking.Domain.Entities.StudioProfessional", b =>
+                {
+                    b.Navigation("Services");
+
+                    b.Navigation("WorkingHours");
                 });
 
             modelBuilder.Entity("Parking.Domain.Entities.User", b =>

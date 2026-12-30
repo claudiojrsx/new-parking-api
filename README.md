@@ -80,6 +80,8 @@ database/AddReservations.sql  # idem, migration das reservas de mesa/vaga
 database/PostgresAddReservations.sql # idem, reservas no PostgreSQL
 database/AddPushSubscriptions.sql # idem, migration dos avisos push no celular
 database/PostgresAddPushSubscriptions.sql # idem, avisos push no PostgreSQL
+database/AddStudioBooking.sql   # idem, agenda do estúdio de beleza
+database/PostgresAddStudioBooking.sql # idem, agenda do estúdio no PostgreSQL
 src/
   Parking.Api/                # Controllers, Program.cs, Swagger, middleware de erros
   Parking.Application/        # DTOs, interfaces, services (AuthService, ParkingLotService)
@@ -2815,7 +2817,7 @@ preços e o contato; a ativação continua manual pela equipe).
 |---|---|---|---|
 | Essencial | `essential` | grátis | Mapa/busca, foto, horário, cardápio/serviços, movimento, avaliações — sem trava |
 | Plus | `plus` | R$ 29,90/mês por local | Essencial + cupons, agenda de eventos, reservas |
-| Pro | `pro` | R$ 49,90/mês por local | Plus + pontos/recompensas, câmeras, métricas do dono, avisos de marketing para quem favoritou (`pushMarketing`) |
+| Pro | `pro` | R$ 49,90/mês por local | Plus + pontos/recompensas, câmeras, métricas do dono, avisos de marketing para quem favoritou (`pushMarketing`), agenda de verdade do estúdio de beleza (`studioBooking`) |
 | Multi | `multi` | R$ 99,90/mês por conta | Recursos do Pro em até 10 locais da conta |
 
 O teto de 10 locais do Multi é **comercial** (acima disso, contato
@@ -2875,7 +2877,7 @@ plano mínimo correto — Plus ou Pro):
 ganha `plan` (código **efetivo** — vencido já vem `essential`; admin
 vem `multi`), `planExpiresAtUtc` (validade gravada, nullable; admin
 vem null) e `planFeatures` `{ coupons, events, reservations,
-points, cameras, metrics, pushMarketing }` booleanos efetivos
+points, cameras, metrics, pushMarketing, studioBooking }` booleanos efetivos
 (admin = tudo true). O front usa `planFeatures` para os cadeados e
 `plan` para exibir; quem decide de verdade é o servidor.
 
@@ -2938,3 +2940,173 @@ Preserve seu `appsettings.Development.json`, `wwwroot/uploads`,
 dois repositórios (sem migration para rodar). Teste no ar: no painel
 `/admin` aba **Locais**, botão **Editar** num local de outro dono,
 alterar e salvar — volta à lista com toast, dono e status intactos.
+
+## Agenda de verdade para estúdios de beleza (30/12/2026)
+
+Só `beautyStudio` muda: o estúdio deixa de usar a reserva genérica
+(capacidade por horário) e ganha **agenda por serviço e
+profissional**, com grade de horários livres de verdade. Os demais
+tipos seguem intactos (reserva genérica Plus, como sempre).
+Administração **não** gerencia agenda de terceiro (sem rota admin;
+admin na rota do dono é 404, como outro dono qualquer).
+
+**Desenho**
+
+- **Serviço com duração**: `MenuItem.durationMinutes` (5–480, padrão
+  30; omitido na criação = 30, omitido na edição preserva; itens
+  existentes migram para 30). Vale para qualquer tipo como
+  informação do cardápio; no estúdio é o tempo que o agendamento
+  ocupa. `MenuItemResponse` e os requests de criar/editar item
+  ganham o campo.
+- **Profissionais** (`StudioProfessional`, teto 20/local): nome
+  2–80, `photoUrl` nullable (upload é etapa futura, nasce null),
+  ativo/inativo, `sortOrder` sem buracos. Serviços que atende via
+  join `StudioProfessionalService` — **lista vazia = atende todos**.
+  Jornada semanal própria (`StudioProfessionalWorkingHour`, 0 ou 7
+  dias; fechado/24h/virada como o horário do local) — **sem jornada
+  = segue o funcionamento do local**.
+- **Bloqueios** (`StudioTimeBlock`, teto 200/local):
+  `professionalId` null = estúdio inteiro; intervalo UTC com fim
+  depois do início; motivo opcional até 200. Bloqueio não cancela
+  agendamento já feito, só impede horário novo sobreposto.
+- **Configuração no local**: `studioBookingEnabled` (padrão false),
+  `studioAutoConfirm` (padrão true), `studioSlotStepMinutes`
+  (padrão 30; válido 5/10/15/20/30/60) e `studioMinLeadMinutes`
+  (padrão 60; 0–10080), pelo mesmo
+  `PUT /parking-lots/{id}/reservations/settings` (campos opcionais,
+  omitido preserva; resposta ganha os quatro).
+- **Agendamento** é uma `Reservation` com `serviceId`/
+  `professionalId` (FK `SET NULL` no PostgreSQL; no SQL Server a FK é
+  Restrict — multiple cascade paths — e a Application desvincula
+  antes de excluir, com o mesmo efeito visível) + **snapshots**
+  `serviceName`/`serviceDurationMinutes`/`servicePrice`/
+  `professionalName`: editar/excluir serviço ou profissional depois
+  não reescreve o histórico. Duração = duração do serviço (fora da
+  lista genérica 60–240), `partySize` sempre 1. `ReservationResponse`
+  ganha os seis campos (null na genérica) e `CreateReservationRequest`
+  ganha `serviceId`/`professionalId` opcionais.
+
+**Grade de horários** (`StudioSlotCalculator`, sem banco): intervalo
+válido = funcionamento do local ∩ jornada do profissional
+(profissional sem jornada usa o local; local sem horário e
+profissional com jornada usa a jornada; **os dois sem horário = sem
+slots**, `noHours` honesto — nunca inventa horário). Passo a partir
+da abertura de cada intervalo válido fundido (sobrepostos/encostados
+fundem antes, então a virada de madrugada não reinicia o passo na
+meia-noite), duração inteira dentro do intervalo, bloqueios e
+ocupados (pendente não expirado/confirmado do profissional) removem,
+antecedência mínima aplicada, dia = dia local America/Sao_Paulo do
+**início** do slot (virada aparece no dia em que começa, sem
+duplicar). Sem `professionalId`, um slot por início com o
+profissional livre de menor `sortOrder`.
+
+**Plano Pro, e por quê**: a reserva genérica (mesa/vaga por
+capacidade) continua Plus. A agenda é outro nível de produto —
+profissionais, jornada, bloqueios, grade, confirmação automática e
+remarcação substituem a agenda de papel do estúdio — então entra no
+Pro/Multi como `PlanFeature.StudioBooking` (`planFeatures.studioBooking`,
+admin tudo true). **Grandfather** no mesmo desenho dos outros
+recursos: criar/editar/ativar profissional, jornada e bloqueio exige
+Pro; **listar, desativar e excluir é sempre permitido**, desligar a
+agenda idem, e agendamento já feito continua gerenciável
+(confirmar/recusar/cancelar/concluir/falta/remarcar) mesmo se o dono
+cair de plano. Agendamento **novo** exige dono Pro (403 nomeando o
+Pro), como o pedido novo de reserva exige Plus. Configurar
+passo/antecedência/confirmação automática **com a agenda ligada**
+exige Pro; pré-configurar com ela desligada é livre. Na trava
+genérica, manter reservas ligadas sem mudar nada deixou de barrar
+(só ligar/reconfigurar exige Plus) — é o que permite ao dono que
+caiu de plano desligar a agenda no mesmo PUT sem a trava genérica
+bloquear.
+
+**Rotas do dono** (posse: outro dono 404; não-estúdio 400 pt-BR):
+`GET/POST /parking-lots/{id}/studio-professionals`,
+`PUT/DELETE .../studio-professionals/{pid}`,
+`PUT .../studio-professionals/{pid}/working-hours` (`days: []` limpa
+ou 7 dias únicos; filhos novos via DbSet),
+`GET/POST /parking-lots/{id}/studio-blocks`,
+`DELETE .../studio-blocks/{blockId}` e
+`POST /parking-lots/{id}/reservations/{rid}/reschedule`
+(`{ startsAtUtc, professionalId? }` — só agendamento de estúdio
+pendente/confirmado futuro; valida slot livre excluindo ele mesmo e
+profissional que atende o serviço; lock do local; avisa o cliente
+com tipo próprio `reservationRescheduled`, dedupe por reserva +
+horário novo; antecedência mínima não se aplica à remarcação do
+dono, grade/bloqueio/ocupação sim).
+
+**Rotas públicas**: `GET /public/parking-lots/{id}/studio-booking`
+(só estúdio público, senão 404) devolve `{ placeId, enabled,
+autoConfirm, slotStepMinutes, minLeadMinutes, maxAdvanceDays: 30,
+services (só disponíveis), professionals (só ativos),
+unavailableReason }` — `enabled` só quando dá para agendar de
+verdade (reservas + agenda ligadas, dono Pro, serviço, profissional
+e horário resolvível); senão o motivo é `disabled` → `plan` →
+`noServices` → `noProfessionals` → `noHours`, nessa ordem.
+`GET .../studio-booking/slots?serviceId=&professionalId=&date=YYYY-MM-DD`
+devolve a grade do dia (erros 400 pt-BR: agenda indisponível,
+serviço/profissional inválido, data passada ou além de 30 dias).
+O agendamento vai pelo `POST /public/parking-lots/{id}/reservations`
+existente: **com `serviceId`** vira agendamento (exige estúdio,
+agenda ligada + dono Pro, serviço disponível do local, profissional
+ativo que atende ou qualquer um livre, início futuro ≥ antecedência
+e ≤ 30 dias, slot da grade sem bloqueio/sobreposição; lock da linha
+do local + reconferência completa na transação — N pedidos
+simultâneos pelo mesmo slot, só um entra; `confirmed` se
+`autoConfirm`, senão `pending`; métrica `reservationRequest`).
+Estúdio com agenda ligada e **sem** `serviceId` é 400 pedindo para
+escolher o serviço (não cai na genérica). Avisos reusam a central:
+dono recebe `reservationNew` (com serviço/profissional no texto) e
+cliente recebe `reservationConfirmed` quando nasce confirmado —
+tipos e dedupes existentes, sem duplicar. Cancelamentos existentes
+liberam o slot naturalmente.
+
+**Lembrete antes do horário**: preguiçoso e limpo, sem job novo —
+`reservationReminder` nasce ao listar/contar avisos (o polling do
+sino dispara, mesmo desenho do `couponExpiring`) para agendamento
+**confirmado** começando nas próximas 24 horas, dedupe por reserva +
+horário de início (remarcar gera lembrete novo), respeitando a
+preferência de reservas e indo para central + SignalR + push pelo
+mesmo `SaveAndPushAsync`. Limite honesto: quem não abre o app nem
+tem push ativo só vê o lembrete quando voltar; lembrete garantido
+com app fechado pediria job em segundo plano (etapa futura, se
+fizer falta).
+
+**Migration**: **`AddStudioBooking`** nos dois providers (SQL Server
+`20261230172407`, PostgreSQL `20261230172436`; scripts idempotentes
+`database/AddStudioBooking.sql` e
+`database/PostgresAddStudioBooking.sql`) — cria
+`StudioProfessionals`, `StudioProfessionalServices`,
+`StudioProfessionalWorkingHours` e `StudioTimeBlocks`, adiciona
+`MenuItems.DurationMinutes` (default 30), os quatro campos de agenda
+em `ParkingLots` (defaults desligada/true/30/60) e
+`serviceId`/`professionalId` + snapshots em `Reservations`. Sem
+variável nova; roda na subida no Render como as outras.
+
+**Seed demo** (só Development, idempotente): o primeiro estúdio
+("Estúdio Beleza Serena Exemplo") ganha os serviços já com duração
+(corte 60, manicure 45, coloração 120...), 2 profissionais — Marina
+(atende todos, jornada seg–sex 09:00–18:00 e sábado 09:00–13:00) e
+Juliana (só unhas/sobrancelhas, sem jornada própria) — e agenda
+ligada com confirmação automática. Só onde ainda não houver
+profissional nenhum: rodar de novo não duplica nem religa o que o
+dono desligou. Conta demo já é `multi`.
+
+**Fora de escopo nesta etapa**: upload de foto de profissional
+(campo existe, nasce null), lembrete garantido com app fechado (job
+em segundo plano), agenda gerenciada pela administração, pagamento/
+sinal do agendamento e reorder de profissionais por arrastar
+(`sortOrder` é a ordem de criação, renumerada na exclusão).
+
+Preserve seu `appsettings.Development.json`, `wwwroot/uploads`,
+`.gitignore` e `render.yaml` ao substituir a pasta; commit/push nos
+dois repositórios (a migration roda na subida no Render). Roteiro de
+teste: com dono Pro, num estúdio com serviços (durações), criar 2
+profissionais (um com serviços específicos), jornada de um deles,
+ligar a agenda em Reservas e conferir a grade pública (interseção,
+bloqueio removendo horário, ocupado removendo, "qualquer
+profissional" caindo para o livre); agendar como visitante
+(confirmado na hora com autoConfirm; desligando, nasce pendente para
+confirmar), cancelar e ver o slot voltar, remarcar pelo dono e ver o
+aviso no cliente; com dono Plus, conferir 403 ao criar profissional/
+ligar agenda e a reserva genérica funcionando; no seed local, abrir
+o Estúdio Beleza Serena Exemplo já com agenda no ar.

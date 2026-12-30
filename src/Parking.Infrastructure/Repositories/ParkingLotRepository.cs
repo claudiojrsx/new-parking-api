@@ -185,6 +185,20 @@ public class ParkingLotRepository(ParkingDbContext db) : IParkingLotRepository
         await db.CouponCampaigns
             .Where(c => c.ParkingLotId == parkingLotId)
             .ExecuteDeleteAsync(cancellationToken);
+        // Agenda do estúdio antes do cardápio/profissionais: reservas
+        // (FK Restrict do serviço/profissional no SQL Server),
+        // bloqueios (Restrict do profissional) e profissionais
+        // (vínculos/jornada caem em cascata; o join é Restrict do
+        // serviço, então profissional sai antes do item).
+        await db.Reservations
+            .Where(reservation => reservation.ParkingLotId == parkingLotId)
+            .ExecuteDeleteAsync(cancellationToken);
+        await db.StudioTimeBlocks
+            .Where(block => block.ParkingLotId == parkingLotId)
+            .ExecuteDeleteAsync(cancellationToken);
+        await db.StudioProfessionals
+            .Where(professional => professional.ParkingLotId == parkingLotId)
+            .ExecuteDeleteAsync(cancellationToken);
         await db.MenuItems
             .Where(item => item.ParkingLotId == parkingLotId)
             .ExecuteDeleteAsync(cancellationToken);
@@ -222,11 +236,6 @@ public class ParkingLotRepository(ParkingDbContext db) : IParkingLotRepository
         // apagar explícito mantém o desenho dos outros filhos).
         await db.UserNotifications
             .Where(notification => notification.PlaceId == parkingLotId)
-            .ExecuteDeleteAsync(cancellationToken);
-        // Reservas feitas neste local, por qualquer conta (a FK também
-        // é cascata; explícito pelo mesmo motivo).
-        await db.Reservations
-            .Where(reservation => reservation.ParkingLotId == parkingLotId)
             .ExecuteDeleteAsync(cancellationToken);
         await db.ParkingLots
             .Where(p => p.Id == parkingLotId)

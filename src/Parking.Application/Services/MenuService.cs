@@ -27,7 +27,8 @@ namespace Parking.Application.Services;
 /// arquivos.
 /// </summary>
 public class MenuService(IParkingLotRepository parkingLots, IMenuRepository menus,
-    IPhotoStorage photoStorage, TimeProvider timeProvider)
+    IPhotoStorage photoStorage, IStudioRepository studio,
+    TimeProvider timeProvider)
 {
     /// <summary>Máximo de categorias por cardápio.</summary>
     public const int MaxCategoriesPerLot = 20;
@@ -114,6 +115,13 @@ public class MenuService(IParkingLotRepository parkingLots, IMenuRepository menu
             .Cast<string>()
             .ToList();
 
+        // Agenda do estúdio: vínculos profissional↔serviço e
+        // agendamentos dos itens saem antes (FK Restrict/SetNull —
+        // ver StudioBookingService); snapshot do agendamento fica.
+        var itemIds = category.Items.Select(item => item.Id).ToList();
+        await studio.RemoveServiceLinksAsync(itemIds, cancellationToken);
+        await studio.DetachReservationsFromServicesAsync(
+            itemIds, cancellationToken);
         menus.RemoveCategory(category);
         Renumber(categories.Where(c => c.Id != category.Id).ToList(),
             (c, index) => c.SetSortOrder(index));
@@ -150,6 +158,8 @@ public class MenuService(IParkingLotRepository parkingLots, IMenuRepository menu
         var lot = await GetOwnedMenuLotAsync(ownerId, parkingLotId, cancellationToken);
         var (name, description, price) = ParseItemFields(
             request.Name, request.Description, request.Price);
+        if (request.DurationMinutes is { } duration)
+            MenuItem.ValidateDuration(duration);
         var categories = await menus.ListCategoriesAsync(lot.Id, cancellationToken);
         var category = FindCategory(categories, categoryId);
         if (categories.Sum(c => c.Items.Count) >= MaxItemsPerLot)
@@ -158,7 +168,8 @@ public class MenuService(IParkingLotRepository parkingLots, IMenuRepository menu
 
         var item = MenuItem.Create(category.Id, lot.Id, name, description, price,
             request.IsAvailable ?? true, request.IsFeatured ?? false,
-            category.Items.Count, NowUtc());
+            category.Items.Count, NowUtc(),
+            request.DurationMinutes ?? MenuItem.DefaultDurationMinutes);
         category.Items.Add(item);
         // Via DbSet pelo mesmo motivo da categoria (Id já preenchido).
         menus.AddItem(item);
@@ -180,6 +191,8 @@ public class MenuService(IParkingLotRepository parkingLots, IMenuRepository menu
             request.Name, request.Description, request.Price);
         if (request.SortOrder is < 0)
             throw new ValidationException("Ordem do item (sortOrder) não pode ser negativa.");
+        if (request.DurationMinutes is { } duration)
+            MenuItem.ValidateDuration(duration);
 
         var categories = await menus.ListCategoriesAsync(lot.Id, cancellationToken);
         var (category, item) = FindItem(categories, itemId);
@@ -188,7 +201,8 @@ public class MenuService(IParkingLotRepository parkingLots, IMenuRepository menu
             : category;
 
         item.Update(name, description, price,
-            request.IsAvailable ?? true, request.IsFeatured ?? false, NowUtc());
+            request.IsAvailable ?? true, request.IsFeatured ?? false, NowUtc(),
+            request.DurationMinutes);
 
         if (target.Id != category.Id)
         {
@@ -225,6 +239,9 @@ public class MenuService(IParkingLotRepository parkingLots, IMenuRepository menu
         var (category, item) = FindItem(categories, itemId);
         var photoUrl = item.PhotoUrl;
 
+        await studio.RemoveServiceLinksAsync([item.Id], cancellationToken);
+        await studio.DetachReservationsFromServicesAsync(
+            [item.Id], cancellationToken);
         category.Items.Remove(item);
         menus.RemoveItem(item);
         Renumber(OrderedItems(category), (i, index) => i.SetSortOrder(index));
@@ -470,7 +487,8 @@ public class MenuService(IParkingLotRepository parkingLots, IMenuRepository menu
 
     private static MenuItemResponse ToResponse(MenuItem item) =>
         new(item.Id, item.CategoryId, item.Name, item.Description, item.Price,
-            item.IsAvailable, item.IsFeatured, item.SortOrder, item.PhotoUrl);
+            item.IsAvailable, item.IsFeatured, item.SortOrder, item.PhotoUrl,
+            item.DurationMinutes);
 
     private DateTime NowUtc() => timeProvider.GetUtcNow().UtcDateTime;
 }

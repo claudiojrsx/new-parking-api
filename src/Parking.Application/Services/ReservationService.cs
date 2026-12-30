@@ -60,6 +60,7 @@ public class ReservationService(
     NotificationService notificationService,
     IRealtimeNotifier realtime,
     PlanGate planGate,
+    StudioBookingService studioBooking,
     TimeProvider timeProvider)
 {
     /// <summary>Antecedência máxima do pedido.</summary>
@@ -81,12 +82,31 @@ public class ReservationService(
     {
         var user = await GetUserOrThrowAsync(userId, cancellationToken);
         var now = NowUtc();
-        var fields = ParseCreateRequest(request, now);
 
         // Leitura pública (ativo + aprovado, com horários): inexistente,
         // inativo ou não aprovado é 404 sem revelar o que existe.
         var lot = await parkingLots.GetActiveByIdAsync(placeId, cancellationToken)
             ?? throw new NotFoundException("Local não encontrado.");
+
+        // Agenda de verdade do estúdio: com serviceId, o pedido é
+        // agendamento (duração do serviço, profissional, grade) e quem
+        // resolve é o StudioBookingService. Estúdio com a agenda ligada
+        // e SEM serviceId não cai na reserva genérica: 400 pedindo o
+        // serviço. Sem agenda (ou outro tipo), genérico intacto.
+        if (request.ServiceId is not null)
+            return await studioBooking.CreateBookingAsync(
+                userId, placeId, request, cancellationToken);
+        if (request.ProfessionalId is not null)
+            throw new ValidationException(
+                "Profissional (professionalId) só pode ser escolhido junto " +
+                "com um serviço (serviceId) da agenda do estúdio.");
+        if (lot.Type == PlaceType.BeautyStudio
+            && lot.ReservationsEnabled && lot.StudioBookingEnabled)
+            throw new ValidationException(
+                "Este estúdio trabalha com agenda por serviço: escolha um " +
+                "serviço (serviceId) e um horário da grade para agendar.");
+
+        var fields = ParseCreateRequest(request, now);
         // Trava de plano do pedido NOVO: exige dono Plus ou acima,
         // mesmo que o local já tivesse reservas ligadas antes do
         // gating (grandfather é só para reserva já feita, que o dono
@@ -266,17 +286,66 @@ public class ReservationService(
                 $"{ParkingLot.MinReservationCapacity} a " +
                 $"{ParkingLot.MaxReservationCapacity}.");
         var lot = await GetOwnedLotAsync(ownerId, placeId, cancellationToken);
-        // Trava de plano: LIGAR/configurar reservas é Plus ou acima.
-        // Desligar é sempre permitido (dono sem plano pago pode parar
-        // de receber pedidos; os já feitos ele continua gerenciando).
-        if (request.Enabled.Value)
+
+        // Agenda do estúdio: campo omitido preserva. Não-estúdio com
+        // campo de agenda é 400 (desligar o que já está desligado é
+        // no-op tolerado, para cliente que sempre manda o campo).
+        var hasStudioFields = request.StudioBookingEnabled is not null
+            || request.StudioAutoConfirm is not null
+            || request.SlotStepMinutes is not null
+            || request.MinLeadMinutes is not null;
+        if (lot.Type != PlaceType.BeautyStudio && hasStudioFields
+            && request.StudioBookingEnabled != false)
+            throw new ValidationException(
+                "Agenda com profissionais só existe em estúdio de beleza.");
+        if (lot.Type != PlaceType.BeautyStudio
+            && (request.StudioAutoConfirm is not null
+                || request.SlotStepMinutes is not null
+                || request.MinLeadMinutes is not null))
+            throw new ValidationException(
+                "Agenda com profissionais só existe em estúdio de beleza.");
+
+        var studioEnabled = request.StudioBookingEnabled
+            ?? lot.StudioBookingEnabled;
+        var studioAutoConfirm = request.StudioAutoConfirm
+            ?? lot.StudioAutoConfirm;
+        var slotStep = request.SlotStepMinutes ?? lot.StudioSlotStepMinutes;
+        var minLead = request.MinLeadMinutes ?? lot.StudioMinLeadMinutes;
+
+        // Trava de plano genérica (Plus): LIGAR ou reconfigurar
+        // reservas exige Plus; desligar é sempre permitido, e manter
+        // ligado sem mudar nada também (grandfather — dono que caiu
+        // de plano consegue desligar a agenda do estúdio sem a trava
+        // genérica barrar o mesmo PUT).
+        var genericChanges = request.Enabled.Value != lot.ReservationsEnabled
+            || request.Capacity.Value != lot.ReservationCapacity;
+        if (request.Enabled.Value && genericChanges)
             await planGate.RequireAsync(ownerId, PlanFeature.Reservations,
                 cancellationToken);
-        // Faixa conferida no Domain (400 em português).
+
+        // Trava da agenda (Pro): LIGAR exige estúdio + Pro; desligar é
+        // sempre permitido. Configurar passo/antecedência/confirmação
+        // automática com a agenda ligada (agora ou no resultado) exige
+        // Pro; com ela desligada, pré-configurar é livre.
+        var studioConfigChanges = studioAutoConfirm != lot.StudioAutoConfirm
+            || slotStep != lot.StudioSlotStepMinutes
+            || minLead != lot.StudioMinLeadMinutes;
+        var turningStudioOn = studioEnabled && !lot.StudioBookingEnabled;
+        if (turningStudioOn
+            || (studioConfigChanges
+                && (lot.StudioBookingEnabled || studioEnabled)))
+            await planGate.RequireAsync(ownerId, PlanFeature.StudioBooking,
+                cancellationToken);
+
+        // Faixas conferidas no Domain (400 em português).
         lot.SetReservationSettings(request.Enabled.Value, request.Capacity.Value);
+        lot.SetStudioBookingSettings(studioEnabled, studioAutoConfirm,
+            slotStep, minLead);
         await parkingLots.SaveChangesAsync(cancellationToken);
         return new ReservationSettingsResponse(
-            lot.ReservationsEnabled, lot.ReservationCapacity);
+            lot.ReservationsEnabled, lot.ReservationCapacity,
+            lot.StudioBookingEnabled, lot.StudioAutoConfirm,
+            lot.StudioSlotStepMinutes, lot.StudioMinLeadMinutes);
     }
 
     // ----- dono: decisões -----
@@ -406,18 +475,22 @@ public class ReservationService(
                 $"A quantidade de pessoas (partySize) deve ser de " +
                 $"{Reservation.MinPartySize} a {Reservation.MaxPartySize}.");
         var phone = ParsePhone(request.Phone);
-        var note = string.IsNullOrWhiteSpace(request.Note)
-            ? null
-            : request.Note.Trim();
-        if (note is { Length: > Reservation.MaxNoteLength })
-            throw new ValidationException(
-                $"A observação deve ter no máximo " +
-                $"{Reservation.MaxNoteLength} caracteres.");
+        var note = ParseNote(request.Note);
         return new CreateFields(startsAtUtc, startsAtUtc.AddMinutes(duration),
             duration, partySize, phone, note);
     }
 
-    private static string? ParsePhone(string? phone)
+    internal static string? ParseNote(string? note)
+    {
+        var trimmed = string.IsNullOrWhiteSpace(note) ? null : note.Trim();
+        if (trimmed is { Length: > Reservation.MaxNoteLength })
+            throw new ValidationException(
+                $"A observação deve ter no máximo " +
+                $"{Reservation.MaxNoteLength} caracteres.");
+        return trimmed;
+    }
+
+    internal static string? ParsePhone(string? phone)
     {
         if (string.IsNullOrWhiteSpace(phone))
             return null;
@@ -632,13 +705,9 @@ public class ReservationService(
     }
 
     private static ReservationResponse ToResponse(Reservation reservation,
-        ParkingLot lot, string visitorName, string? visitorEmail) => new(
-        reservation.Id, lot.Id, lot.Name, OwnerAccess.PlaceTypeCode(lot.Type),
-        AsUtc(reservation.StartsAtUtc), AsUtc(reservation.EndsAtUtc),
-        reservation.DurationMinutes, reservation.PartySize,
-        reservation.Phone, reservation.Note, reservation.Status,
-        reservation.StatusReason, visitorName,
-        AsUtc(reservation.CreatedAtUtc), visitorEmail);
+        ParkingLot lot, string visitorName, string? visitorEmail) =>
+        ReservationResponseMapper.ToResponse(
+            reservation, lot, visitorName, visitorEmail);
 
     private async Task<User> GetUserOrThrowAsync(Guid userId,
         CancellationToken cancellationToken) =>

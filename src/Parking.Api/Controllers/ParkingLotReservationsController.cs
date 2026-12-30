@@ -19,7 +19,8 @@ namespace Parking.Api.Controllers;
 [Authorize]
 [Route("parking-lots/{id:guid}/reservations")]
 public class ParkingLotReservationsController(
-    ReservationService reservationService) : ControllerBase
+    ReservationService reservationService,
+    StudioBookingService studioBooking) : ControllerBase
 {
     private Guid OwnerId => Guid.Parse(User.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
 
@@ -46,11 +47,16 @@ public class ParkingLotReservationsController(
     /// <summary>
     /// Liga/desliga as reservas do local e define a capacidade:
     /// { enabled, capacity } (capacity de 1 a 200 — vagas reserváveis
-    /// por horário no estacionamento, mesas no quiosque/bar). Devolve
-    /// { reservationsEnabled, reservationCapacity }. Desligar não
-    /// cancela pedidos existentes (dá para decidir sobre eles); só
-    /// pedidos novos param. Campo omitido ou capacity fora da faixa:
-    /// 400. Outro dono: 404.
+    /// por horário no estacionamento, mesas no quiosque/bar). No
+    /// estúdio de beleza aceita também a agenda de verdade:
+    /// { studioBookingEnabled?, studioAutoConfirm?, slotStepMinutes?
+    /// (5/10/15/20/30/60), minLeadMinutes? (0–10080) } — omitido
+    /// preserva; ligar a agenda exige Pro, desligar é sempre
+    /// permitido. Devolve { reservationsEnabled, reservationCapacity,
+    /// studioBookingEnabled, studioAutoConfirm, slotStepMinutes,
+    /// minLeadMinutes }. Desligar não cancela pedidos existentes (dá
+    /// para decidir sobre eles); só pedidos novos param. Campo
+    /// obrigatório omitido ou valor fora da faixa: 400. Outro dono: 404.
     /// </summary>
     [HttpPut("settings")]
     [ProducesResponseType(typeof(ReservationSettingsResponse), StatusCodes.Status200OK)]
@@ -136,4 +142,22 @@ public class ParkingLotReservationsController(
         Guid reservationId, CancellationToken cancellationToken) =>
         Ok(await reservationService.MarkNoShowAsync(
             OwnerId, id, reservationId, cancellationToken));
+    /// <summary>
+    /// Remarca um agendamento de estúdio pendente/confirmado futuro:
+    /// { startsAtUtc (novo início, slot livre da grade, em até 30
+    /// dias), professionalId? (omitido mantém; o novo precisa atender
+    /// o serviço) }. Avisa o cliente e devolve o DTO atualizado.
+    /// Reserva genérica, status final ou já começada: 400. Outro dono
+    /// ou reserva de outro local: 404.
+    /// </summary>
+    [HttpPost("{reservationId:guid}/reschedule")]
+    [ProducesResponseType(typeof(ReservationResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<ReservationResponse>> Reschedule(Guid id,
+        Guid reservationId, RescheduleReservationRequest request,
+        CancellationToken cancellationToken) =>
+        Ok(await studioBooking.RescheduleAsync(
+            OwnerId, id, reservationId, request, cancellationToken));
+
 }

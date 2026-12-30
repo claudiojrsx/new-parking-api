@@ -14,6 +14,8 @@ public enum PlanFeature
     Cameras,
     Metrics,
     PushMarketing,
+    /// <summary>Agenda de verdade do estúdio de beleza (serviço+profissional+grade).</summary>
+    StudioBooking,
 }
 
 /// <summary>
@@ -24,8 +26,10 @@ public enum PlanFeature
 /// Planos por conta (preço comercial no README/página de planos):
 /// essential grátis; plus libera cupons, agenda de eventos e
 /// reservas; pro/multi liberam também pontos/recompensas, câmeras,
-/// métricas do dono e avisos de marketing para quem favoritou
-/// (pushMarketing). Essencial continua com mapa/busca, foto, horário,
+/// métricas do dono, avisos de marketing para quem favoritou
+/// (pushMarketing) e a agenda de verdade do estúdio de beleza
+/// (studioBooking: profissionais, jornada, bloqueios e grade de
+/// horários por serviço — a reserva genérica continua Plus). Essencial continua com mapa/busca, foto, horário,
 /// cardápio/serviços, movimento e avaliações, sem trava nenhuma.
 ///
 /// Grandfather: a trava é em CRIAR/EDITAR/ATIVAR recurso novo e em
@@ -36,7 +40,11 @@ public enum PlanFeature
 /// câmera já publicada continua visível. A única exceção é pedido
 /// NOVO de reserva: exige dono plus ou acima, mesmo que o local já
 /// tivesse reservas ligadas antes (as pendentes/confirmadas
-/// existentes o dono gerencia normalmente).
+/// existentes o dono gerencia normalmente). Na agenda do estúdio o
+/// mesmo desenho vale um degrau acima: agendamento NOVO exige dono
+/// pro/multi; profissionais/bloqueios já criados continuam listáveis,
+/// desativáveis e excluíveis sem plano, e agendamento já feito
+/// continua gerenciável (confirmar/cancelar/remarcar).
 /// </summary>
 public static class PlanAccess
 {
@@ -111,7 +119,8 @@ public static class PlanAccess
         HasFeature(user, adminOptions, PlanFeature.Points, nowUtc),
         HasFeature(user, adminOptions, PlanFeature.Cameras, nowUtc),
         HasFeature(user, adminOptions, PlanFeature.Metrics, nowUtc),
-        HasFeature(user, adminOptions, PlanFeature.PushMarketing, nowUtc));
+        HasFeature(user, adminOptions, PlanFeature.PushMarketing, nowUtc),
+        HasFeature(user, adminOptions, PlanFeature.StudioBooking, nowUtc));
 
     /// <summary>
     /// Trava do servidor: sem o recurso, 403 em português nomeando o

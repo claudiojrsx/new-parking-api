@@ -20,7 +20,8 @@ public record DemoSeedResult(bool UserCreated, string DemoUserName,
     int PizzeriasCreated = 0, int PizzeriasAlreadyExisted = 0,
     int CafesCreated = 0, int CafesAlreadyExisted = 0,
     int BeautyStudiosCreated = 0, int BeautyStudiosAlreadyExisted = 0,
-    int IceCreamShopsCreated = 0, int IceCreamShopsAlreadyExisted = 0);
+    int IceCreamShopsCreated = 0, int IceCreamShopsAlreadyExisted = 0,
+    int StudioProfessionalsCreated = 0);
 
 /// <summary>
 /// Seed de demonstração: usuário dono demo + 32 locais fictícios — 12
@@ -248,6 +249,14 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
         var (menusCreated, menuItemsCreated) =
             await SeedDemoMenusAsync(demoLots, cancellationToken);
 
+        // Agenda de verdade de exemplo no primeiro estúdio: 2
+        // profissionais (uma atende tudo, outra só unhas/sobrancelhas),
+        // jornada própria e agenda ligada com confirmação automática.
+        // Só onde ainda não houver profissional nenhum — rodar de novo
+        // não duplica nem religa o que o dono desligou.
+        var studioProfessionalsCreated =
+            await SeedDemoStudioBookingAsync(demoLots, cancellationToken);
+
         return new DemoSeedResult(userCreated, user.Name, created, alreadyExisted,
             amenitiesFilled,
             createdByType.GetValueOrDefault(PlaceType.Parking),
@@ -266,7 +275,8 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
             createdByType.GetValueOrDefault(PlaceType.BeautyStudio),
             existingByType.GetValueOrDefault(PlaceType.BeautyStudio),
             createdByType.GetValueOrDefault(PlaceType.IceCreamShop),
-            existingByType.GetValueOrDefault(PlaceType.IceCreamShop));
+            existingByType.GetValueOrDefault(PlaceType.IceCreamShop),
+            studioProfessionalsCreated);
     }
 
     /// <summary>
@@ -867,7 +877,8 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
                     var itemSpec = categorySpec.Items[itemOrder];
                     var item = MenuItem.Create(category.Id, lot.Id, itemSpec.Name,
                         itemSpec.Description, itemSpec.Price, itemSpec.Available,
-                        itemSpec.Featured, itemOrder, DateTime.UtcNow);
+                        itemSpec.Featured, itemOrder, DateTime.UtcNow,
+                        itemSpec.DurationMinutes);
                     if (itemSpec.Photo && assets.Count > 0)
                     {
                         var asset = assets[photoIndex++ % assets.Count];
@@ -891,6 +902,125 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
         if (menusCreated > 0)
             await db.SaveChangesAsync(cancellationToken);
         return (menusCreated, itemsCreated);
+    }
+
+
+    /// <summary>
+    /// Agenda de verdade de exemplo no primeiro estúdio de beleza
+    /// ("Estúdio Beleza Serena Exemplo"): duas profissionais fictícias
+    /// — Marina (atende todos os serviços, jornada seg–sex 09:00–18:00
+    /// e sábado 09:00–13:00, domingo fechado; a interseção com o
+    /// funcionamento 09:00–19:00/09:00–17:00 mostra a grade de
+    /// verdade) e Juliana (só unhas e sobrancelhas, sem jornada
+    /// própria = segue o local) — e a agenda ligada com confirmação
+    /// automática, passo 30 e antecedência 60. A conta demo já é
+    /// multi, então a trava Pro não barra a demonstração.
+    /// Idempotente: só cria onde o estúdio ainda não tiver
+    /// profissional nenhum; rodar de novo não duplica nem religa
+    /// agenda que o dono desligou. Serviços de exemplo que já
+    /// existiam de seed anterior (duração padrão 30 da migration)
+    /// ganham a duração do roteiro só nesta primeira montagem.
+    /// Nenhum agendamento fictício nem aviso é gerado.
+    /// </summary>
+    private async Task<int> SeedDemoStudioBookingAsync(
+        IReadOnlyList<(ParkingLot Lot, DemoLot Spec, int Index)> demoLots,
+        CancellationToken cancellationToken)
+    {
+        var target = demoLots
+            .FirstOrDefault(d => d.Spec.Type == PlaceType.BeautyStudio).Lot;
+        if (target is null)
+            return 0;
+        var alreadyHasProfessional = await db.StudioProfessionals.AnyAsync(
+            p => p.ParkingLotId == target.Id, cancellationToken);
+        if (alreadyHasProfessional)
+            return 0;
+
+        var now = DateTime.UtcNow;
+        var items = await db.MenuItems
+            .Where(i => i.ParkingLotId == target.Id)
+            .ToListAsync(cancellationToken);
+
+        // Durações do roteiro para serviço que veio de seed anterior
+        // (ainda no padrão 30 da migration).
+        var knownDurations = new Dictionary<string, int>
+        {
+            ["Corte feminino"] = 60,
+            ["Escova modelada"] = 45,
+            ["Coloração completa"] = 120,
+            ["Hidratação profunda"] = 60,
+            ["Manicure"] = 45,
+            ["Pedicure"] = 60,
+            ["Manicure + pedicure"] = 90,
+            ["Design com henna"] = 45,
+            ["Extensão de cílios"] = 120,
+        };
+        foreach (var item in items)
+        {
+            if (item.DurationMinutes == MenuItem.DefaultDurationMinutes
+                && knownDurations.TryGetValue(item.Name, out var duration)
+                && duration != MenuItem.DefaultDurationMinutes)
+                item.SetDurationMinutes(duration, now);
+        }
+
+        var marina = StudioProfessional.Create(
+            target.Id, "Marina Exemplo", isActive: true, sortOrder: 0, now);
+        var juliana = StudioProfessional.Create(
+            target.Id, "Juliana Exemplo", isActive: true, sortOrder: 1, now);
+        // Via DbSet: profissional/vínculo/jornada novos com Id já
+        // preenchido adicionados só pela navegação virariam Modified.
+        db.StudioProfessionals.AddRange(marina, juliana);
+
+        // Juliana atende só unhas e sobrancelhas (se os serviços de
+        // exemplo existirem; cardápio editado sem eles = atende tudo,
+        // sem vínculo quebrado).
+        var julianaServices = items
+            .Where(i => i.Name is "Manicure" or "Pedicure"
+                or "Manicure + pedicure" or "Design de sobrancelhas"
+                or "Design com henna")
+            .ToList();
+        foreach (var service in julianaServices)
+        {
+            var link = new StudioProfessionalService(juliana.Id, service.Id);
+            juliana.Services.Add(link);
+            db.StudioProfessionalServices.Add(link);
+        }
+
+        // Jornada da Marina: seg–sex 09:00–18:00, sábado 09:00–13:00,
+        // domingo fechado.
+        var workingHours = new List<StudioProfessionalWorkingHour>
+        {
+            StudioProfessionalWorkingHour.Create(marina.Id, DayOfWeek.Sunday,
+                null, null, isClosed: true, is24Hours: false),
+            StudioProfessionalWorkingHour.Create(marina.Id, DayOfWeek.Saturday,
+                new TimeOnly(9, 0), new TimeOnly(13, 0),
+                isClosed: false, is24Hours: false),
+        };
+        foreach (var day in new[]
+                 {
+                     DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday,
+                     DayOfWeek.Thursday, DayOfWeek.Friday,
+                 })
+        {
+            workingHours.Add(StudioProfessionalWorkingHour.Create(
+                marina.Id, day, new TimeOnly(9, 0), new TimeOnly(18, 0),
+                isClosed: false, is24Hours: false));
+        }
+        foreach (var hour in workingHours)
+            marina.WorkingHours.Add(hour);
+        db.StudioProfessionalWorkingHours.AddRange(workingHours);
+
+        // Agenda ligada + confirmação automática (reservas já ligadas
+        // pelo seed de reservas; garante aqui também, sem mexer na
+        // capacidade que já estiver configurada).
+        if (!target.ReservationsEnabled)
+            target.SetReservationSettings(enabled: true,
+                target.ReservationCapacity);
+        target.SetStudioBookingSettings(enabled: true, autoConfirm: true,
+            ParkingLot.DefaultStudioSlotStepMinutes,
+            ParkingLot.DefaultStudioMinLeadMinutes);
+
+        await db.SaveChangesAsync(cancellationToken);
+        return 2;
     }
 
     /// <summary>Imagens de exemplo embutidas no assembly, em ordem de nome.</summary>

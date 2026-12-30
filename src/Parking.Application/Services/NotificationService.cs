@@ -67,6 +67,7 @@ namespace Parking.Application.Services;
 public class NotificationService(
     INotificationRepository notifications,
     IUserRepository users,
+    IReservationRepository reservations,
     IRealtimeNotifier realtime,
     PushDeliveryService pushDelivery,
     AdminOptions adminOptions,
@@ -79,6 +80,8 @@ public class NotificationService(
 
     private static readonly TimeSpan MovementAntiSpamWindow = TimeSpan.FromHours(6);
     private static readonly TimeSpan CouponExpiringWindow = TimeSpan.FromHours(48);
+    /// <summary>Lembrete de agendamento confirmado: nasce a 24h do horário.</summary>
+    private static readonly TimeSpan StudioReminderWindow = TimeSpan.FromHours(24);
     private static readonly TimeSpan ReadRetention = TimeSpan.FromDays(90);
 
     private static readonly TimeZoneInfo SaoPauloTimeZone =
@@ -103,6 +106,8 @@ public class NotificationService(
     public const string TypeReservationRejected = "reservationRejected";
     public const string TypeReservationCancelledByOwner =
         "reservationCancelledByOwner";
+    public const string TypeReservationRescheduled = "reservationRescheduled";
+    public const string TypeReservationReminder = "reservationReminder";
     public const string TypeAdminOwnerRequest = "adminOwnerRequest";
     public const string TypeAdminPlacePending = "adminPlacePending";
 
@@ -282,7 +287,15 @@ public class NotificationService(
                   $"vaga(s) para {FormatWhen(reservation.StartsAtUtc)} " +
                   $"({reservation.DurationMinutes} min) em {lot.Name}. " +
                   "Confirme ou recuse em Reservas."
-                : lot.Type == PlaceType.BeautyStudio
+                : reservation.IsStudioBooking
+                    ? $"{visitorName} agendou {reservation.ServiceName} com " +
+                      $"{reservation.ProfessionalName} para " +
+                      $"{FormatWhen(reservation.StartsAtUtc)} " +
+                      $"({reservation.DurationMinutes} min) em {lot.Name}." +
+                      (reservation.Status == Reservation.StatusConfirmed
+                          ? " Já está confirmado (confirmação automática)."
+                          : " Confirme ou recuse em Reservas.")
+                    : lot.Type == PlaceType.BeautyStudio
                     ? $"{visitorName} pediu um horário para {reservation.PartySize} " +
                       $"pessoa(s) em {FormatWhen(reservation.StartsAtUtc)} " +
                       $"({reservation.DurationMinutes} min) em {lot.Name}. " +
@@ -314,10 +327,16 @@ public class NotificationService(
             recipientId: reservation.UserId, authorId: lot.OwnerId,
             TypeReservationConfirmed,
             $"Reserva confirmada em {lot.Name}",
-            $"Sua reserva em {lot.Name} para " +
-            $"{FormatWhen(reservation.StartsAtUtc)} " +
-            $"({reservation.DurationMinutes} min, {reservation.PartySize} " +
-            "pessoa(s)) foi confirmada. Te esperamos!",
+            reservation.IsStudioBooking
+                ? $"Seu agendamento de {reservation.ServiceName} com " +
+                  $"{reservation.ProfessionalName} em {lot.Name} para " +
+                  $"{FormatWhen(reservation.StartsAtUtc)} " +
+                  $"({reservation.DurationMinutes} min) foi confirmado. " +
+                  "Te esperamos!"
+                : $"Sua reserva em {lot.Name} para " +
+                  $"{FormatWhen(reservation.StartsAtUtc)} " +
+                  $"({reservation.DurationMinutes} min, {reservation.PartySize} " +
+                  "pessoa(s)) foi confirmada. Te esperamos!",
             "/minhas-reservas", lot.Id, reservation.Id, cancellationToken);
 
     /// <summary>Dono recusou a reserva (com motivo): avisa o visitante.</summary>
@@ -346,6 +365,38 @@ public class NotificationService(
             $"{FormatWhen(reservation.StartsAtUtc)} foi cancelada pelo " +
             "local." + ReasonSuffix(reason),
             "/minhas-reservas", lot.Id, reservation.Id, cancellationToken);
+
+    /// <summary>
+    /// Dono remarcou o agendamento de estúdio: avisa o cliente com o
+    /// horário novo. Tipo próprio (reservationRescheduled) e dedupe
+    /// por reserva + horário novo: remarcar de novo para outro horário
+    /// avisa de novo, sem colidir com o aviso de confirmação.
+    /// </summary>
+    public async Task NotifyReservationRescheduledAsync(Reservation reservation,
+        ParkingLot lot, CancellationToken cancellationToken = default)
+    {
+        if (reservation.UserId == lot.OwnerId)
+            return;
+        var recipient = await users.GetByIdAsync(
+            reservation.UserId, cancellationToken);
+        if (recipient is null || recipient.IsBlocked
+            || !recipient.NotifyReservations)
+            return;
+        await SaveAndPushAsync([UserNotification.Create(
+            reservation.UserId, TypeReservationRescheduled,
+            CategoryReservations,
+            $"Agendamento remarcado em {lot.Name}",
+            $"Seu agendamento de {reservation.ServiceName} com " +
+            $"{reservation.ProfessionalName} em {lot.Name} foi remarcado " +
+            $"para {FormatWhen(reservation.StartsAtUtc)} " +
+            $"({reservation.DurationMinutes} min).",
+            "/minhas-reservas", lot.Id, RescheduledDedupeKey(reservation),
+            NowUtc())], cancellationToken);
+    }
+
+    private static string RescheduledDedupeKey(Reservation reservation) =>
+        $"reservationRescheduled:{reservation.Id}:" +
+        $"{reservation.StartsAtUtc.Ticks}";
 
     /// <summary>
     /// Núcleo dos avisos de reserva: um destinatário só, nunca o autor
@@ -743,6 +794,8 @@ public class NotificationService(
         var now = NowUtc();
         if (user.NotifyCoupons)
             await GenerateExpiringCouponNoticesAsync(user.Id, now, cancellationToken);
+        if (user.NotifyReservations)
+            await GenerateStudioReminderNoticesAsync(user.Id, now, cancellationToken);
         await ApplyRetentionAsync(user.Id, now, cancellationToken);
     }
 
@@ -771,6 +824,52 @@ public class NotificationService(
             CouponExpiringDedupeKey(claim.Id), nowUtc)).ToList(),
             cancellationToken);
     }
+
+    /// <summary>
+    /// Lembrete preguiçoso de agendamento de estúdio confirmado que
+    /// começa nas próximas 24 horas (reservationReminder): nasce ao
+    /// listar/contar avisos — o polling do sino é quem dispara, sem
+    /// job em segundo plano, no mesmo desenho do couponExpiring.
+    /// Dedupe por reserva + horário de início: remarcar gera lembrete
+    /// novo para o horário novo; listar de novo não duplica. Limite
+    /// honesto: quem não abre o app nem tem push ativo só vê o
+    /// lembrete quando voltar (documentado no README).
+    /// </summary>
+    private async Task GenerateStudioReminderNoticesAsync(Guid userId,
+        DateTime nowUtc, CancellationToken cancellationToken)
+    {
+        var upcoming = await reservations
+            .ListConfirmedStudioStartingBetweenAsync(
+                userId, nowUtc, nowUtc + StudioReminderWindow,
+                cancellationToken);
+        if (upcoming.Count == 0)
+            return;
+        var existing = (await notifications.ListExistingDedupeKeysAsync(
+                userId, upcoming.Select(ReminderDedupeKey).ToList(),
+                cancellationToken))
+            .ToHashSet();
+        var fresh = upcoming
+            .Where(r => !existing.Contains(ReminderDedupeKey(r)))
+            .ToList();
+        if (fresh.Count == 0)
+            return;
+        await SaveAndPushAsync(fresh.Select(reservation =>
+            UserNotification.Create(
+                userId, TypeReservationReminder, CategoryReservations,
+                $"Lembrete: {reservation.ServiceName} em " +
+                $"{reservation.ParkingLot!.Name}",
+                $"Seu agendamento de {reservation.ServiceName} com " +
+                $"{reservation.ProfessionalName} em " +
+                $"{reservation.ParkingLot!.Name} é " +
+                $"{FormatWhen(reservation.StartsAtUtc)} " +
+                $"({reservation.DurationMinutes} min). Te esperamos!",
+                "/minhas-reservas", reservation.ParkingLotId,
+                ReminderDedupeKey(reservation), nowUtc)).ToList(),
+            cancellationToken);
+    }
+
+    private static string ReminderDedupeKey(Reservation reservation) =>
+        $"reservationReminder:{reservation.Id}:{reservation.StartsAtUtc.Ticks}";
 
     private async Task ApplyRetentionAsync(Guid userId, DateTime nowUtc,
         CancellationToken cancellationToken)

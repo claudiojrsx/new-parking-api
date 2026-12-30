@@ -137,6 +137,60 @@ public class ParkingLot
         ReservationCapacity = capacity;
         UpdatedAt = DateTime.UtcNow;
     }
+
+    // ----- agenda de verdade do estúdio de beleza -----
+    // Só beautyStudio usa: serviço com duração + profissional + grade de
+    // horários (ver StudioProfessional/StudioTimeBlock). Nasce desligada;
+    // os padrões (passo 30, antecedência 60, confirmação automática)
+    // valem para local que nunca configurou. A trava de plano (Pro) e a
+    // regra "só estúdio" são da Application — aqui ficam as invariantes
+    // de valor, para nenhum caminho gravar passo/antecedência inválidos.
+
+    /// <summary>Passos de grade aceitos, em minutos.</summary>
+    public static readonly IReadOnlyList<int> AllowedStudioSlotStepMinutes =
+        [5, 10, 15, 20, 30, 60];
+    public const int DefaultStudioSlotStepMinutes = 30;
+    public const int DefaultStudioMinLeadMinutes = 60;
+    public const int MinStudioMinLeadMinutes = 0;
+    public const int MaxStudioMinLeadMinutes = 10080; // 7 dias
+
+    /// <summary>Agenda de serviços ligada (só estúdio; exige também ReservationsEnabled).</summary>
+    public bool StudioBookingEnabled { get; private set; }
+
+    /// <summary>true = agendamento nasce confirmed; false = pending p/ o dono decidir.</summary>
+    public bool StudioAutoConfirm { get; private set; } = true;
+
+    /// <summary>Passo da grade de horários, em minutos (5/10/15/20/30/60).</summary>
+    public int StudioSlotStepMinutes { get; private set; } =
+        DefaultStudioSlotStepMinutes;
+
+    /// <summary>Antecedência mínima do agendamento, em minutos (0–10080).</summary>
+    public int StudioMinLeadMinutes { get; private set; } =
+        DefaultStudioMinLeadMinutes;
+
+    /// <summary>
+    /// Aplica a configuração da agenda do estúdio já resolvida pela
+    /// Application (campo omitido já virou o valor atual lá). Valida
+    /// passo e antecedência; tipo/plano são conferidos antes.
+    /// </summary>
+    public void SetStudioBookingSettings(bool enabled, bool autoConfirm,
+        int slotStepMinutes, int minLeadMinutes)
+    {
+        if (!AllowedStudioSlotStepMinutes.Contains(slotStepMinutes))
+            throw new DomainException(
+                "O passo da grade (slotStepMinutes) deve ser 5, 10, 15, 20, " +
+                "30 ou 60 minutos.");
+        if (minLeadMinutes is < MinStudioMinLeadMinutes
+            or > MaxStudioMinLeadMinutes)
+            throw new DomainException(
+                $"A antecedência mínima (minLeadMinutes) deve ser de " +
+                $"{MinStudioMinLeadMinutes} a {MaxStudioMinLeadMinutes} minutos.");
+        StudioBookingEnabled = enabled;
+        StudioAutoConfirm = autoConfirm;
+        StudioSlotStepMinutes = slotStepMinutes;
+        StudioMinLeadMinutes = minLeadMinutes;
+        UpdatedAt = DateTime.UtcNow;
+    }
     public DateTime CreatedAt { get; private set; }
     public DateTime UpdatedAt { get; private set; }
 

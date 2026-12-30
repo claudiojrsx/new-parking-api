@@ -17,6 +17,10 @@ public class MenuItemConfiguration : IEntityTypeConfiguration<MenuItem>
         builder.Property(i => i.IsAvailable).IsRequired();
         builder.Property(i => i.IsFeatured).IsRequired();
         builder.Property(i => i.SortOrder).IsRequired();
+        // Duração do serviço (agenda do estúdio): itens existentes
+        // nascem com o padrão 30 pelo default da coluna.
+        builder.Property(i => i.DurationMinutes)
+            .HasDefaultValue(MenuItem.DefaultDurationMinutes).IsRequired();
         builder.Property(i => i.PhotoUrl).HasMaxLength(500);
         builder.Property(i => i.CreatedAtUtc).IsRequired();
         builder.Property(i => i.UpdatedAtUtc).IsRequired();

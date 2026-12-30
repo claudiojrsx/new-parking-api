@@ -57,6 +57,7 @@ builder.Services.AddScoped<PushDeliveryService>();
 builder.Services.AddScoped<PlaceEventService>();
 builder.Services.AddScoped<PointsService>();
 builder.Services.AddScoped<ReservationService>();
+builder.Services.AddScoped<StudioBookingService>();
 builder.Services.AddScoped<PlaceWeatherService>();
 builder.Services.AddScoped<NightPlanService>();
 // Cache em memória só para o limite anti-abuso dos eventos públicos
@@ -294,6 +295,11 @@ if (seedRequested)
           "(2 primeiros de cada tipo de exemplo, capacidades 10/8/6/8/6/4/6; " +
           "só onde ainda estava desligado, sem reserva fictícia)."
         : "Reservas de exemplo: os locais de exemplo já estavam com reservas ligadas, nada foi alterado.");
+    Console.WriteLine(result.StudioProfessionalsCreated > 0
+        ? $"Agenda do estúdio de exemplo criada: {result.StudioProfessionalsCreated} profissionais " +
+          "no primeiro estúdio de beleza, com jornada e agenda ligada (confirmação automática; " +
+          "só onde ainda não havia profissional nenhum, sem agendamento fictício)."
+        : "Agenda do estúdio de exemplo: o estúdio de exemplo já tinha profissionais, nada foi criado de novo.");
     Console.WriteLine(result.PlaceEventsCreated > 0
         ? $"Agenda de eventos de exemplo criada: {result.PlaceEventsCreated} evento(s) " +
           "(semanais + únicos com data do seed, nos locais que não são estacionamento e num estacionamento; " +

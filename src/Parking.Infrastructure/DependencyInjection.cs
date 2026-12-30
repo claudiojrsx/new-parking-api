@@ -78,6 +78,7 @@ public static class DependencyInjection
         services.AddScoped<IPlaceEventRepository, PlaceEventRepository>();
         services.AddScoped<IPointsRepository, PointsRepository>();
         services.AddScoped<IReservationRepository, ReservationRepository>();
+        services.AddScoped<IStudioRepository, StudioRepository>();
         services.AddScoped<IPushSubscriptionRepository, PushSubscriptionRepository>();
 
         // Avisos push no celular (Web Push/VAPID): chaves só do ambiente

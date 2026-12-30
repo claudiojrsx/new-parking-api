@@ -63,7 +63,10 @@ public class Reservation
 
     private Reservation(Guid parkingLotId, Guid userId, DateTime startsAtUtc,
         DateTime endsAtUtc, int partySize, string? phone, string? note,
-        DateTime createdAtUtc)
+        DateTime createdAtUtc, string status = StatusPending,
+        Guid? serviceId = null, Guid? professionalId = null,
+        string? serviceName = null, int? serviceDurationMinutes = null,
+        decimal? servicePrice = null, string? professionalName = null)
     {
         Id = Guid.NewGuid();
         ParkingLotId = parkingLotId;
@@ -73,7 +76,13 @@ public class Reservation
         PartySize = partySize;
         Phone = phone;
         Note = note;
-        Status = StatusPending;
+        Status = status;
+        ServiceId = serviceId;
+        ProfessionalId = professionalId;
+        ServiceName = serviceName;
+        ServiceDurationMinutes = serviceDurationMinutes;
+        ServicePrice = servicePrice;
+        ProfessionalName = professionalName;
         CreatedAtUtc = createdAtUtc;
         UpdatedAtUtc = createdAtUtc;
     }
@@ -122,8 +131,39 @@ public class Reservation
     /// </summary>
     public DateTime? DecidedAtUtc { get; private set; }
 
+    // ----- agendamento de estúdio de beleza (agenda de verdade) -----
+    // Reserva genérica tem os seis campos nulos. Agendamento de estúdio
+    // aponta para o serviço (MenuItem) e o profissional escolhidos e
+    // guarda SNAPSHOT de nome/duração/preço/profissional: editar ou
+    // excluir o serviço/profissional depois não reescreve o histórico
+    // (a FK vira null na exclusão — SetNull no PostgreSQL; no SQL
+    // Server a Application desvincula antes, ver ReservationConfiguration).
+
+    /// <summary>Serviço agendado (MenuItem); null na reserva genérica ou se excluído.</summary>
+    public Guid? ServiceId { get; private set; }
+
+    /// <summary>Profissional do agendamento; null na genérica ou se excluído.</summary>
+    public Guid? ProfessionalId { get; private set; }
+
+    /// <summary>Snapshot do nome do serviço no ato do agendamento.</summary>
+    public string? ServiceName { get; private set; }
+
+    /// <summary>Snapshot da duração do serviço (5–480), que é a duração do intervalo.</summary>
+    public int? ServiceDurationMinutes { get; private set; }
+
+    /// <summary>Snapshot do preço do serviço (0 = "consultar", como no cardápio).</summary>
+    public decimal? ServicePrice { get; private set; }
+
+    /// <summary>Snapshot do nome do profissional no ato do agendamento.</summary>
+    public string? ProfessionalName { get; private set; }
+
+    /// <summary>É agendamento de estúdio (tem snapshot de serviço)?</summary>
+    public bool IsStudioBooking => ServiceName is not null;
+
     public ParkingLot? ParkingLot { get; private set; }
     public User? User { get; private set; }
+    public MenuItem? Service { get; private set; }
+    public StudioProfessional? Professional { get; private set; }
 
     /// <summary>Duração do intervalo em minutos (60/120/180/240).</summary>
     public int DurationMinutes => (int)(EndsAtUtc - StartsAtUtc).TotalMinutes;
@@ -159,6 +199,92 @@ public class Reservation
         return new Reservation(parkingLotId, userId, starts,
             starts.AddMinutes(durationMinutes), partySize, trimmedPhone,
             trimmedNote, AsUtc(nowUtc));
+    }
+
+    /// <summary>
+    /// Agendamento de estúdio de beleza: duração é a do serviço
+    /// (5–480, fora da lista genérica 60–240), partySize é sempre 1
+    /// (um cliente por horário com o profissional) e o status nasce
+    /// confirmed quando o estúdio confirma automaticamente, senão
+    /// pending para o dono decidir. Grade/bloqueio/sobreposição são
+    /// regras da Application (com lock do local); aqui ficam as
+    /// invariantes do registro e dos snapshots.
+    /// </summary>
+    public static Reservation CreateStudioBooking(Guid parkingLotId, Guid userId,
+        DateTime startsAtUtc, Guid serviceId, string serviceName,
+        int serviceDurationMinutes, decimal servicePrice,
+        Guid professionalId, string professionalName,
+        bool autoConfirm, string? phone, string? note, DateTime nowUtc)
+    {
+        if (parkingLotId == Guid.Empty)
+            throw new DomainException("Local é obrigatório.");
+        if (userId == Guid.Empty)
+            throw new DomainException("Conta visitante é obrigatória.");
+        if (serviceId == Guid.Empty)
+            throw new DomainException("Serviço é obrigatório.");
+        if (professionalId == Guid.Empty)
+            throw new DomainException("Profissional é obrigatório.");
+        MenuItem.ValidateDuration(serviceDurationMinutes);
+        var trimmedService = TrimOrNull(serviceName)
+            ?? throw new DomainException("Nome do serviço é obrigatório.");
+        var trimmedProfessional = TrimOrNull(professionalName)
+            ?? throw new DomainException("Nome do profissional é obrigatório.");
+        var trimmedPhone = TrimOrNull(phone);
+        if (trimmedPhone is { Length: > MaxPhoneLength })
+            throw new DomainException(
+                $"O telefone deve ter no máximo {MaxPhoneLength} caracteres.");
+        var trimmedNote = TrimOrNull(note);
+        if (trimmedNote is { Length: > MaxNoteLength })
+            throw new DomainException(
+                $"A observação deve ter no máximo {MaxNoteLength} caracteres.");
+
+        var starts = AsUtc(startsAtUtc);
+        var created = new Reservation(parkingLotId, userId, starts,
+            starts.AddMinutes(serviceDurationMinutes), partySize: 1,
+            trimmedPhone, trimmedNote, AsUtc(nowUtc),
+            autoConfirm ? StatusConfirmed : StatusPending,
+            serviceId, professionalId, trimmedService,
+            serviceDurationMinutes, servicePrice, trimmedProfessional);
+        if (autoConfirm)
+            created.DecidedAtUtc = created.CreatedAtUtc;
+        return created;
+    }
+
+    /// <summary>
+    /// Remarca um agendamento de estúdio pendente/confirmado que ainda
+    /// não começou: novo início (e, opcionalmente, outro profissional,
+    /// com snapshot atualizado), mantendo a duração do serviço. A
+    /// conferência de slot livre é da Application, com lock do local.
+    /// </summary>
+    public void RescheduleStudioBooking(DateTime newStartsAtUtc,
+        Guid? professionalId, string? professionalName, DateTime nowUtc)
+    {
+        if (!IsStudioBooking)
+            throw new DomainException(
+                "Só agendamento de estúdio de beleza pode ser remarcado assim.");
+        if (Status is not (StatusPending or StatusConfirmed))
+            throw new DomainException(
+                $"Este agendamento está {StatusLabel(Status)} e não pode ser remarcado.");
+        var now = AsUtc(nowUtc);
+        if (StartsAtUtc <= now)
+            throw new DomainException(
+                "Este agendamento já começou e não pode mais ser remarcado.");
+        var starts = AsUtc(newStartsAtUtc);
+        if (starts <= now)
+            throw new DomainException(
+                "O novo horário do agendamento deve ser no futuro.");
+        var duration = ServiceDurationMinutes ?? DurationMinutes;
+        StartsAtUtc = starts;
+        EndsAtUtc = starts.AddMinutes(duration);
+        if (professionalId is { } newProfessionalId)
+        {
+            if (newProfessionalId == Guid.Empty)
+                throw new DomainException("Profissional é obrigatório.");
+            ProfessionalId = newProfessionalId;
+            ProfessionalName = TrimOrNull(professionalName)
+                ?? throw new DomainException("Nome do profissional é obrigatório.");
+        }
+        UpdatedAtUtc = now;
     }
 
     /// <summary>Dono confirma um pedido pendente.</summary>

@@ -112,6 +112,19 @@ public class ParkingLotConfiguration : IEntityTypeConfiguration<ParkingLot>
             .HasDefaultValue(false).IsRequired();
         builder.Property(p => p.ReservationCapacity)
             .HasDefaultValue(ParkingLot.DefaultReservationCapacity).IsRequired();
+        // Agenda do estúdio de beleza: nasce desligada, confirmação
+        // automática ligada, passo 30 e antecedência 60 (defaults da
+        // coluna para os locais existentes; só beautyStudio usa).
+        builder.Property(p => p.StudioBookingEnabled)
+            .HasDefaultValue(false).IsRequired();
+        builder.Property(p => p.StudioAutoConfirm)
+            .HasDefaultValue(true).IsRequired();
+        builder.Property(p => p.StudioSlotStepMinutes)
+            .HasDefaultValue(ParkingLot.DefaultStudioSlotStepMinutes)
+            .IsRequired();
+        builder.Property(p => p.StudioMinLeadMinutes)
+            .HasDefaultValue(ParkingLot.DefaultStudioMinLeadMinutes)
+            .IsRequired();
         builder.HasIndex(p => p.ApprovalStatus);
         builder.Property(p => p.CreatedAt).IsRequired();
         builder.Property(p => p.UpdatedAt).IsRequired();

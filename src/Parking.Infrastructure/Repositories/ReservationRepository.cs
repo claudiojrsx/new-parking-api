@@ -73,6 +73,20 @@ public class ReservationRepository(ParkingDbContext db) : IReservationRepository
                  && r.StartsAtUtc > nowUtc,
             cancellationToken);
 
+    public async Task<IReadOnlyList<Reservation>>
+        ListConfirmedStudioStartingBetweenAsync(Guid userId, DateTime fromUtc,
+            DateTime toUtc, CancellationToken cancellationToken = default) =>
+        await db.Reservations
+            .AsNoTracking()
+            .Include(r => r.ParkingLot)
+            .Where(r => r.UserId == userId
+                        && r.Status == Reservation.StatusConfirmed
+                        && r.ServiceName != null
+                        && r.StartsAtUtc > fromUtc
+                        && r.StartsAtUtc <= toUtc)
+            .OrderBy(r => r.StartsAtUtc)
+            .ToListAsync(cancellationToken);
+
     public void Add(Reservation reservation) => db.Reservations.Add(reservation);
 
     public async Task<bool> LockLotAsync(Guid parkingLotId,

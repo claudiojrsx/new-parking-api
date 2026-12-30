@@ -25,7 +25,9 @@ public record MenuCategoryResponse(
 /// em vez de R$ 0,00. <paramref name="IsAvailable"/> false = esgotado
 /// (continua visível). <paramref name="PhotoUrl"/> é a URL pública da
 /// foto (relativa /uploads/... no Local, absoluta do bucket no S3);
-/// null = sem foto.
+/// null = sem foto. <paramref name="DurationMinutes"/> é a duração do
+/// serviço (5–480, padrão 30) — no estúdio de beleza é o tempo que o
+/// agendamento ocupa na agenda; nos demais tipos é só informação.
 /// </summary>
 public record MenuItemResponse(
     Guid Id,
@@ -36,7 +38,8 @@ public record MenuItemResponse(
     bool IsAvailable,
     bool IsFeatured,
     int SortOrder,
-    string? PhotoUrl);
+    string? PhotoUrl,
+    int DurationMinutes);
 
 /// <summary>Criar/renomear categoria: nome de 2 a 80 caracteres (aparado).</summary>
 public record UpsertMenuCategoryRequest(string? Name);
@@ -51,7 +54,8 @@ public record ReorderMenuCategoriesRequest(IReadOnlyList<Guid>? CategoryIds);
 /// Criar item numa categoria. Nome de 2 a 80 caracteres; descrição
 /// opcional até 300 (vazia vira null); price de 0 a 9999.99 com no
 /// máximo 2 casas decimais — <b>0 = "consultar"</b> (preço variável).
-/// isAvailable omitido assume true; isFeatured omitido assume false.
+/// isAvailable omitido assume true; isFeatured omitido assume false;
+/// durationMinutes omitido assume 30 (válido: 5–480).
 /// O item entra no fim da categoria.
 /// </summary>
 public record CreateMenuItemRequest(
@@ -59,7 +63,8 @@ public record CreateMenuItemRequest(
     string? Description,
     decimal? Price,
     bool? IsAvailable,
-    bool? IsFeatured);
+    bool? IsFeatured,
+    int? DurationMinutes = null);
 
 /// <summary>
 /// Editar item (PUT, substitui os campos). <paramref name="CategoryId"/>
@@ -71,6 +76,7 @@ public record CreateMenuItemRequest(
 /// também reposiciona dentro da mesma categoria. price 0 = "consultar".
 /// isAvailable omitido assume true; isFeatured omitido assume false —
 /// para alternar só um dos dois, use os PATCH de availability/featured.
+/// durationMinutes omitido PRESERVA a duração atual (válido: 5–480).
 /// </summary>
 public record UpdateMenuItemRequest(
     Guid? CategoryId,
@@ -79,7 +85,8 @@ public record UpdateMenuItemRequest(
     decimal? Price,
     bool? IsAvailable,
     bool? IsFeatured,
-    int? SortOrder);
+    int? SortOrder,
+    int? DurationMinutes = null);
 
 /// <summary>
 /// Nova ordem dos itens de uma categoria: ids de TODOS os itens dela,

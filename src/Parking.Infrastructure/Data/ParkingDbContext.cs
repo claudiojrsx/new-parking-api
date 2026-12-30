@@ -43,6 +43,12 @@ public abstract class ParkingDbContext(DbContextOptions options) : DbContext(opt
     public DbSet<PointTransaction> PointTransactions => Set<PointTransaction>();
     public DbSet<Reservation> Reservations => Set<Reservation>();
     public DbSet<PushSubscription> PushSubscriptions => Set<PushSubscription>();
+    public DbSet<StudioProfessional> StudioProfessionals => Set<StudioProfessional>();
+    public DbSet<StudioProfessionalService> StudioProfessionalServices =>
+        Set<StudioProfessionalService>();
+    public DbSet<StudioProfessionalWorkingHour> StudioProfessionalWorkingHours =>
+        Set<StudioProfessionalWorkingHour>();
+    public DbSet<StudioTimeBlock> StudioTimeBlocks => Set<StudioTimeBlock>();
 
     /// <summary>Provider em uso, para logs (migrations, health).</summary>
     public abstract DatabaseProvider Provider { get; }
@@ -94,6 +100,29 @@ public abstract class ParkingDbContext(DbContextOptions options) : DbContext(opt
                 .ToTable(table => table.HasCheckConstraint(
                     "CK_Users_PointsBalance_NonNegative",
                     "\"PointsBalance\" >= 0"));
+        }
+
+        if (Provider == DatabaseProvider.SqlServer)
+        {
+            // Agendamento de estúdio: no PostgreSQL excluir serviço/
+            // profissional desvincula a reserva pelo SET NULL da FK.
+            // No SQL Server isso seria multiple cascade paths (local →
+            // reserva em cascade e local → categoria → serviço →
+            // reserva em set null; idem via profissional) e a criação
+            // da FK seria recusada — então lá as FKs são Restrict e a
+            // Application desvincula explicitamente antes de excluir
+            // (MenuService/StudioBookingService), com o mesmo efeito
+            // visível: ServiceId/ProfessionalId null, snapshot intacto.
+            modelBuilder.Entity<Reservation>()
+                .HasOne(r => r.Service)
+                .WithMany()
+                .HasForeignKey(r => r.ServiceId)
+                .OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<Reservation>()
+                .HasOne(r => r.Professional)
+                .WithMany()
+                .HasForeignKey(r => r.ProfessionalId)
+                .OnDelete(DeleteBehavior.Restrict);
         }
 
         base.OnModelCreating(modelBuilder);

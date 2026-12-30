@@ -2,7 +2,8 @@ namespace Parking.Infrastructure.Data.Seed;
 
 /// <summary>Item fictício de cardápio do seed (preço 0 = "consultar").</summary>
 internal record DemoMenuItem(string Name, string? Description, decimal Price,
-    bool Featured = false, bool Available = true, bool Photo = false);
+    bool Featured = false, bool Available = true, bool Photo = false,
+    int DurationMinutes = 30);
 
 /// <summary>Categoria fictícia de cardápio do seed, com os itens na ordem.</summary>
 internal record DemoMenuCategory(string Name, DemoMenuItem[] Items);
@@ -534,22 +535,22 @@ internal static class DemoMenus
             [
                 new("Cabelo",
                 [
-                    new("Corte feminino", "Consulta, lavagem, corte e finalização.", 90.00m, Featured: true, Photo: true),
-                    new("Escova modelada", "Lavagem e escova com acabamento de salão.", 70.00m),
-                    new("Coloração completa", "Preço conforme o comprimento e a técnica.", 0m, Featured: true),
-                    new("Hidratação profunda", "Reconstrução com máscara profissional.", 120.00m),
+                    new("Corte feminino", "Consulta, lavagem, corte e finalização.", 90.00m, Featured: true, Photo: true, DurationMinutes: 60),
+                    new("Escova modelada", "Lavagem e escova com acabamento de salão.", 70.00m, DurationMinutes: 45),
+                    new("Coloração completa", "Preço conforme o comprimento e a técnica.", 0m, Featured: true, DurationMinutes: 120),
+                    new("Hidratação profunda", "Reconstrução com máscara profissional.", 120.00m, DurationMinutes: 60),
                 ]),
                 new("Unhas",
                 [
-                    new("Manicure", "Cutilagem, esmaltação e hidratação das mãos.", 45.00m, Photo: true),
-                    new("Pedicure", "Cuidado completo dos pés com esmaltação.", 50.00m),
-                    new("Manicure + pedicure", "Combo completo com desconto.", 85.00m, Featured: true),
+                    new("Manicure", "Cutilagem, esmaltação e hidratação das mãos.", 45.00m, Photo: true, DurationMinutes: 45),
+                    new("Pedicure", "Cuidado completo dos pés com esmaltação.", 50.00m, DurationMinutes: 60),
+                    new("Manicure + pedicure", "Combo completo com desconto.", 85.00m, Featured: true, DurationMinutes: 90),
                 ]),
                 new("Sobrancelhas e cílios",
                 [
-                    new("Design de sobrancelhas", "Mapeamento e modelagem com pinça e linha.", 55.00m),
-                    new("Design com henna", "Modelagem com preenchimento temporário.", 75.00m),
-                    new("Extensão de cílios", "Fio a fio, efeito natural.", 180.00m, Available: false),
+                    new("Design de sobrancelhas", "Mapeamento e modelagem com pinça e linha.", 55.00m, DurationMinutes: 30),
+                    new("Design com henna", "Modelagem com preenchimento temporário.", 75.00m, DurationMinutes: 45),
+                    new("Extensão de cílios", "Fio a fio, efeito natural.", 180.00m, Available: false, DurationMinutes: 120),
                 ]),
             ],
 
@@ -557,21 +558,21 @@ internal static class DemoMenus
             [
                 new("Unhas",
                 [
-                    new("Manicure", "Cutilagem e esmaltação com esmalte comum.", 35.00m, Featured: true, Photo: true),
-                    new("Pedicure", "Cuidado dos pés com esmaltação.", 40.00m),
-                    new("Manicure + pedicure", "Combo da semana com desconto.", 65.00m, Featured: true),
-                    new("Alongamento em gel", "Alongamento com esmaltação em gel inclusa.", 140.00m),
-                    new("Esmaltação em gel", "Durabilidade de até 3 semanas.", 70.00m, Available: false),
+                    new("Manicure", "Cutilagem e esmaltação com esmalte comum.", 35.00m, Featured: true, Photo: true, DurationMinutes: 45),
+                    new("Pedicure", "Cuidado dos pés com esmaltação.", 40.00m, DurationMinutes: 60),
+                    new("Manicure + pedicure", "Combo da semana com desconto.", 65.00m, Featured: true, DurationMinutes: 90),
+                    new("Alongamento em gel", "Alongamento com esmaltação em gel inclusa.", 140.00m, DurationMinutes: 120),
+                    new("Esmaltação em gel", "Durabilidade de até 3 semanas.", 70.00m, Available: false, DurationMinutes: 60),
                 ]),
                 new("Sobrancelhas",
                 [
-                    new("Design de sobrancelhas", "Modelagem conforme o formato do rosto.", 45.00m, Photo: true),
-                    new("Design com henna", "Preenchimento temporário com henna natural.", 60.00m),
+                    new("Design de sobrancelhas", "Modelagem conforme o formato do rosto.", 45.00m, Photo: true, DurationMinutes: 30),
+                    new("Design com henna", "Preenchimento temporário com henna natural.", 60.00m, DurationMinutes: 45),
                 ]),
                 new("Cuidados",
                 [
-                    new("Spa dos pés", "Escalda-pés, esfoliação e hidratação profunda.", 60.00m),
-                    new("Hidratação das mãos", "Máscara nutritiva e massagem relaxante.", 40.00m),
+                    new("Spa dos pés", "Escalda-pés, esfoliação e hidratação profunda.", 60.00m, DurationMinutes: 45),
+                    new("Hidratação das mãos", "Máscara nutritiva e massagem relaxante.", 40.00m, DurationMinutes: 30),
                 ]),
             ],
 

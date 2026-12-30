@@ -19,13 +19,24 @@ namespace Parking.Application.Dtos;
 /// <paramref name="Note"/> opcional até 300 caracteres. Se o local tem
 /// horário de funcionamento cadastrado, o intervalo inteiro precisa
 /// caber nele. Nasce "pending", aguardando o dono.
+///
+/// Agendamento de estúdio de beleza (agenda de verdade): com
+/// <paramref name="ServiceId"/> presente, o pedido vira agendamento —
+/// a duração é a do serviço (durationMinutes/partySize do pedido são
+/// ignorados; partySize gravado é 1), <paramref name="ProfessionalId"/>
+/// opcional escolhe o profissional (omitido = qualquer um livre) e o
+/// status nasce "confirmed" se o estúdio confirma automaticamente,
+/// senão "pending". Estúdio com a agenda ligada e SEM serviceId é 400
+/// pedindo para escolher o serviço (não cai na reserva genérica).
 /// </summary>
 public record CreateReservationRequest(
     DateTime? StartsAtUtc,
     int? DurationMinutes,
     int? PartySize,
     string? Phone,
-    string? Note);
+    string? Note,
+    Guid? ServiceId = null,
+    Guid? ProfessionalId = null);
 
 /// <summary>
 /// Uma reserva, na visão do visitante (criação, /me/reservations,
@@ -36,6 +47,11 @@ public record CreateReservationRequest(
 /// motivo da recusa (obrigatório) ou do cancelamento pelo dono
 /// (opcional). <paramref name="VisitorEmail"/> só vem na visão do
 /// dono — na do visitante é null (o e-mail dela não precisa voltar).
+/// Os seis campos de estúdio (serviceId/professionalId + snapshots
+/// serviceName/serviceDurationMinutes/servicePrice/professionalName)
+/// só vêm em agendamento de estúdio de beleza; na reserva genérica
+/// são null. Snapshot não muda se o serviço/profissional for editado
+/// ou excluído depois (o id vira null na exclusão, o snapshot fica).
 /// </summary>
 public record ReservationResponse(
     Guid Id,
@@ -53,7 +69,13 @@ public record ReservationResponse(
     string? StatusReason,
     string VisitorName,
     DateTime CreatedAtUtc,
-    string? VisitorEmail = null);
+    string? VisitorEmail = null,
+    Guid? ServiceId = null,
+    Guid? ProfessionalId = null,
+    string? ServiceName = null,
+    int? ServiceDurationMinutes = null,
+    decimal? ServicePrice = null,
+    string? ProfessionalName = null);
 
 /// <summary>
 /// Lista de reservas ({ items: [...] }): próximas primeiro (pendentes
@@ -70,13 +92,49 @@ public record ReservationListResponse(
 /// capacidade reservável por horário sobreposto (1–200; vagas no
 /// estacionamento, mesas nos demais (horários no estúdio)). Os dois campos são
 /// obrigatórios — omitido/null é 400.
+///
+/// Agenda do estúdio de beleza (só beautyStudio): os quatro campos
+/// opcionais configuram a agenda de verdade — omitido preserva o
+/// valor atual. Ligar <paramref name="StudioBookingEnabled"/> exige
+/// estúdio + plano Pro/Multi; desligar é sempre permitido.
+/// <paramref name="SlotStepMinutes"/> é o passo da grade
+/// (5/10/15/20/30/60), <paramref name="MinLeadMinutes"/> a
+/// antecedência mínima (0–10080) e <paramref name="StudioAutoConfirm"/>
+/// se o agendamento nasce confirmado. Configurar passo/antecedência/
+/// confirmação com a agenda ligada exige Pro.
 /// </summary>
-public record UpdateReservationSettingsRequest(bool? Enabled, int? Capacity);
+public record UpdateReservationSettingsRequest(
+    bool? Enabled,
+    int? Capacity,
+    bool? StudioBookingEnabled = null,
+    bool? StudioAutoConfirm = null,
+    int? SlotStepMinutes = null,
+    int? MinLeadMinutes = null);
 
-/// <summary>Configuração de reservas como gravada (resposta do PUT de settings).</summary>
+/// <summary>
+/// Configuração de reservas como gravada (resposta do PUT de
+/// settings), incluindo a agenda do estúdio (nos demais tipos os
+/// quatro campos vêm com os padrões/desligada).
+/// </summary>
 public record ReservationSettingsResponse(
     bool ReservationsEnabled,
-    int ReservationCapacity);
+    int ReservationCapacity,
+    bool StudioBookingEnabled,
+    bool StudioAutoConfirm,
+    int SlotStepMinutes,
+    int MinLeadMinutes);
+
+/// <summary>
+/// Remarcar agendamento de estúdio (dono):
+/// POST /parking-lots/{id}/reservations/{reservationId}/reschedule.
+/// <paramref name="StartsAtUtc"/> é o novo início (futuro, em até 30
+/// dias, num slot livre da grade); <paramref name="ProfessionalId"/>
+/// opcional troca o profissional (omitido mantém o atual; o novo
+/// precisa atender o serviço). O cliente é avisado.
+/// </summary>
+public record RescheduleReservationRequest(
+    DateTime? StartsAtUtc,
+    Guid? ProfessionalId = null);
 
 /// <summary>
 /// Motivo de uma ação do dono sobre a reserva: obrigatório ao recusar

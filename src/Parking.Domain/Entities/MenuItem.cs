@@ -25,7 +25,8 @@ public class MenuItem
     private MenuItem() { } // EF Core
 
     private MenuItem(Guid categoryId, Guid parkingLotId, string name, string? description,
-        decimal price, bool isAvailable, bool isFeatured, int sortOrder, DateTime nowUtc)
+        decimal price, bool isAvailable, bool isFeatured, int sortOrder, DateTime nowUtc,
+        int durationMinutes = DefaultDurationMinutes)
     {
         Id = Guid.NewGuid();
         CategoryId = categoryId;
@@ -36,6 +37,7 @@ public class MenuItem
         IsAvailable = isAvailable;
         IsFeatured = isFeatured;
         SortOrder = sortOrder;
+        DurationMinutes = durationMinutes;
         CreatedAtUtc = nowUtc;
         UpdatedAtUtc = nowUtc;
     }
@@ -54,6 +56,14 @@ public class MenuItem
     public bool IsFeatured { get; private set; }
     /// <summary>Posição dentro da categoria (0 = primeiro). Sem buracos.</summary>
     public int SortOrder { get; private set; }
+    /// <summary>
+    /// Duração do serviço em minutos (5–480, padrão 30): é o tempo que o
+    /// agendamento de estúdio de beleza ocupa na agenda do profissional.
+    /// Nos demais tipos é só informação do cardápio (não muda reserva
+    /// genérica nenhuma); itens antigos migram para o padrão 30.
+    /// </summary>
+    public int DurationMinutes { get; private set; } = DefaultDurationMinutes;
+
     /// <summary>Foto do item (URL /uploads/... ou absoluta); null = sem foto.</summary>
     public string? PhotoUrl { get; private set; }
     public DateTime CreatedAtUtc { get; private set; }
@@ -69,10 +79,15 @@ public class MenuItem
     public const int MaxDescriptionLength = 300;
     /// <summary>Preço máximo de um item (0 = consultar).</summary>
     public const decimal MaxPrice = 9999.99m;
+    /// <summary>Duração padrão do serviço quando não informada (30 min).</summary>
+    public const int DefaultDurationMinutes = 30;
+    public const int MinDurationMinutes = 5;
+    public const int MaxDurationMinutes = 480;
 
     public static MenuItem Create(Guid categoryId, Guid parkingLotId, string name,
         string? description, decimal price, bool isAvailable, bool isFeatured,
-        int sortOrder, DateTime nowUtc)
+        int sortOrder, DateTime nowUtc,
+        int durationMinutes = DefaultDurationMinutes)
     {
         if (categoryId == Guid.Empty)
             throw new DomainException("Categoria é obrigatória.");
@@ -83,20 +98,40 @@ public class MenuItem
         return new MenuItem(categoryId, parkingLotId, ValidateName(name),
             ValidateDescription(description), ValidatePrice(price),
             isAvailable, isFeatured, sortOrder,
-            DateTime.SpecifyKind(nowUtc, DateTimeKind.Utc));
+            DateTime.SpecifyKind(nowUtc, DateTimeKind.Utc),
+            ValidateDuration(durationMinutes));
     }
 
     /// <summary>Edita os campos do item (categoria e ordem são métodos próprios).</summary>
     public void Update(string name, string? description, decimal price,
-        bool isAvailable, bool isFeatured, DateTime nowUtc)
+        bool isAvailable, bool isFeatured, DateTime nowUtc,
+        int? durationMinutes = null)
     {
         Name = ValidateName(name);
         Description = ValidateDescription(description);
         Price = ValidatePrice(price);
         IsAvailable = isAvailable;
         IsFeatured = isFeatured;
+        // Omitido na edição preserva a duração atual (cliente antigo não
+        // reseta o serviço para o padrão sem querer).
+        if (durationMinutes is { } duration)
+            DurationMinutes = ValidateDuration(duration);
         UpdatedAtUtc = DateTime.SpecifyKind(nowUtc, DateTimeKind.Utc);
     }
+
+    /// <summary>Define a duração do serviço (seed/ajuste pontual).</summary>
+    public void SetDurationMinutes(int durationMinutes, DateTime nowUtc)
+    {
+        DurationMinutes = ValidateDuration(durationMinutes);
+        UpdatedAtUtc = DateTime.SpecifyKind(nowUtc, DateTimeKind.Utc);
+    }
+
+    public static int ValidateDuration(int durationMinutes) =>
+        durationMinutes is >= MinDurationMinutes and <= MaxDurationMinutes
+            ? durationMinutes
+            : throw new DomainException(
+                $"A duração do serviço (durationMinutes) deve ser de " +
+                $"{MinDurationMinutes} a {MaxDurationMinutes} minutos.");
 
     /// <summary>Move o item para outra categoria do mesmo local.</summary>
     public void MoveToCategory(Guid categoryId, int sortOrder, DateTime nowUtc)
