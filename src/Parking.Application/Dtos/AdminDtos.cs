@@ -161,3 +161,17 @@ public record AdminOwnerRequestResponse(
     DateTime CreatedAt,
     /// <summary>Foto de perfil de quem pediu (null = sem foto).</summary>
     string? AvatarUrl = null);
+
+/// <summary>
+/// Link de redefinição de senha gerado pela administração
+/// (POST /admin-api/users/{id}/password-reset-link): uso único, expira
+/// em 1 hora, só o hash fica no banco. O admin copia o link do painel e
+/// entrega à pessoa por um canal dela (ex.: WhatsApp) — a página pública
+/// /redefinir-senha aceita o token. A senha atual nunca é mostrada
+/// (não existe em texto puro).
+/// </summary>
+public record AdminPasswordResetLinkResponse(
+    string ResetUrl,
+    DateTime ExpiresAtUtc,
+    string UserName,
+    string UserEmail);

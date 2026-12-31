@@ -37,6 +37,8 @@ public class AdminService(
     AccountService accountService,
     NotificationService notificationService,
     IEmailSender emailSender,
+    IPasswordResetTokenRepository resetTokens,
+    AppOptions appOptions,
     AdminOptions adminOptions,
     TimeProvider timeProvider,
     ILogger<AdminService> logger)
@@ -681,6 +683,45 @@ public class AdminService(
             PlanAccess.Code(user.Plan), user.PlanExpiresAtUtc, NowUtc());
 
         return await ToAdminUserAsync(user, cancellationToken);
+    }
+
+    /// <summary>
+    /// Gera um link de redefinição de senha para a conta (uso único,
+    /// 1 hora, só o hash no banco — mesmo token do "esqueci minha
+    /// senha"). Serve quando o e-mail de recuperação não chega (sem
+    /// SMTP em produção): o admin copia o link do painel e entrega à
+    /// pessoa por um canal dela. Gerar um novo invalida os anteriores
+    /// pendentes. Auditoria em log sem o token.
+    /// </summary>
+    public async Task<AdminPasswordResetLinkResponse>
+        GeneratePasswordResetLinkAsync(Guid adminId, Guid id,
+            CancellationToken cancellationToken = default)
+    {
+        var admin = await RequireAdminAsync(adminId, cancellationToken);
+        var user = await GetUserOrThrowAsync(id, cancellationToken);
+        var now = NowUtc();
+
+        foreach (var pending in await resetTokens
+                     .ListPendingByUserAsync(user.Id, cancellationToken))
+            pending.Invalidate(now);
+
+        var rawToken = AuthService.GenerateRawToken();
+        var expiresAt = now + AuthService.ResetTokenLifetime;
+        await resetTokens.AddAsync(PasswordResetToken.Create(
+            user.Id, AuthService.HashToken(rawToken), now, expiresAt),
+            cancellationToken);
+        await resetTokens.SaveChangesAsync(cancellationToken);
+
+        logger.LogInformation(
+            "Link de redefinição de senha gerado pela administração: " +
+            "admin {AdminId} ({AdminEmail}) para usuário {UserId} " +
+            "({UserEmail}), expira em {ExpiresAtUtc:O}.",
+            admin.Id, admin.Email, user.Id, user.Email, expiresAt);
+
+        var resetUrl =
+            $"{appOptions.FrontendUrl.TrimEnd('/')}/redefinir-senha?token={rawToken}";
+        return new AdminPasswordResetLinkResponse(
+            resetUrl, expiresAt, user.Name, user.Email);
     }
 
     // ----- internos -----

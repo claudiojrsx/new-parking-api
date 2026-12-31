@@ -197,7 +197,7 @@ public class AuthService(
     }
 
     /// <summary>32 bytes de aleatoriedade criptográfica em base64url (43 caracteres).</summary>
-    private static string GenerateRawToken()
+    internal static string GenerateRawToken()
     {
         var bytes = RandomNumberGenerator.GetBytes(32);
         return Convert.ToBase64String(bytes)
@@ -207,7 +207,7 @@ public class AuthService(
     }
 
     /// <summary>SHA-256 em hex minúsculo — é só isso que vai para o banco.</summary>
-    private static string HashToken(string rawToken) =>
+    internal static string HashToken(string rawToken) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(rawToken)))
             .ToLowerInvariant();
 }

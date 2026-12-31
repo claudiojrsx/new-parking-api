@@ -248,4 +248,21 @@ public class AdminController(AdminService adminService) : ControllerBase
     public async Task<ActionResult<MessageResponse>> DeleteUser(Guid id,
         AdminDeleteUserRequest request, CancellationToken cancellationToken) =>
         Ok(await adminService.DeleteUserAsync(AdminId, id, request, cancellationToken));
+    /// <summary>
+    /// Gera link de redefinição de senha da conta (uso único, 1 hora)
+    /// para o admin copiar do painel e entregar à pessoa — caminho
+    /// quando o e-mail de recuperação não chega. Só admin (403;
+    /// anônimo 401), conta inexistente é 404, auditoria em log sem o
+    /// token. A senha atual nunca aparece (não existe em texto puro).
+    /// </summary>
+    [HttpPost("users/{id:guid}/password-reset-link")]
+    [ProducesResponseType(typeof(AdminPasswordResetLinkResponse),
+        StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<AdminPasswordResetLinkResponse>>
+        GeneratePasswordResetLink(Guid id,
+            CancellationToken cancellationToken) =>
+        Ok(await adminService.GeneratePasswordResetLinkAsync(
+            AdminId, id, cancellationToken));
 }
