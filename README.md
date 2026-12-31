@@ -310,6 +310,7 @@ para cair no ponto correto do mapa. Para ver só um tipo:
 | POST | `/parking-lots/{id}/coupons/validate` | Bearer | Valida/resgata código no balcão (200 com `status` + mensagem) |
 | GET/POST | `/parking-lots/{id}/events` | Bearer | Agenda de eventos do local (qualquer tipo; ativos primeiro) / cria (máx. 30/local) — seção **Agenda de eventos e happy hour** |
 | PUT/DELETE | `/parking-lots/{id}/events/{eventId}` | Bearer | Edita (reativar avisa quem favoritou) / exclui o evento |
+| POST/DELETE | `/parking-lots/{id}/events/{eventId}/image` | Bearer | Banner do evento (multipart `file`, JPEG/PNG/WebP até 5 MB, mesma validação da galeria; Plus ou acima, como a agenda) / remove (sempre permitido, idempotente). `imageUrl` no evento do dono, na ocorrência pública e no `todayEvent` |
 | WS | `/hubs/realtime` | Bearer (via `accessTokenFactory`) | Hub SignalR de tempo real: `notificationCreated`, `reservationChanged`, `pointsChanged` só para a própria conta — seção **Tempo real (SignalR)** |
 | GET | `/` | — | Health check simples |
 

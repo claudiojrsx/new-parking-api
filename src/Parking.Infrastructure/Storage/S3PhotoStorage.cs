@@ -60,6 +60,11 @@ public class S3PhotoStorage(
         SaveKeyAsync($"avatars/{userId:D}/{Guid.NewGuid():N}{extension}",
             content, extension, cancellationToken);
 
+    public Task<string> SaveEventImageAsync(Guid eventId, Stream content, string extension,
+        CancellationToken cancellationToken = default) =>
+        SaveKeyAsync($"events/{eventId:D}/{Guid.NewGuid():N}{extension}",
+            content, extension, cancellationToken);
+
     private async Task<string> SaveKeyAsync(string key, Stream content,
         string extension, CancellationToken cancellationToken)
     {
@@ -143,7 +148,7 @@ public class S3PhotoStorage(
         var key = publicUrl[prefix.Length..];
         var parts = key.Split('/', StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length != 3
-            || parts[0] is not ("parking-lots" or "avatars")
+            || parts[0] is not ("parking-lots" or "avatars" or "events")
             || !Guid.TryParse(parts[1], out _)
             || parts[2].Contains("..", StringComparison.Ordinal))
             return null;

@@ -52,6 +52,8 @@ public class PlaceEventConfiguration : IEntityTypeConfiguration<PlaceEvent>
         builder.Property(e => e.StartTime).IsRequired();
         builder.Property(e => e.EndTime).IsRequired();
         builder.Property(e => e.IsActive).IsRequired();
+        // Banner opcional do evento (URL do storage, como o avatar).
+        builder.Property(e => e.ImageUrl).HasMaxLength(500);
         builder.Property(e => e.CreatedAtUtc).IsRequired();
         builder.Property(e => e.UpdatedAtUtc).IsRequired();
 

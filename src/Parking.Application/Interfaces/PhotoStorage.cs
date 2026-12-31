@@ -34,6 +34,17 @@ public interface IPhotoStorage
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Salva o banner de um evento em chave própria
+    /// (events/{eventId}/{guid}.ext — nunca misturada com fotos de
+    /// local nem avatar) e retorna a URL pública (relativa no Local,
+    /// absoluta no S3). Mesmo desenho do avatar: nome GUID novo a cada
+    /// troca e a anterior é apagada à parte, best-effort, via
+    /// DeleteAsync.
+    /// </summary>
+    Task<string> SaveEventImageAsync(Guid eventId, Stream content, string extension,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Apaga o arquivo apontado pela URL pública, best-effort: ignora
     /// silenciosamente URL que não é upload nosso no modo atual (ex.:
     /// /uploads/... antigo com o storage em S3, ou URL absoluta com o

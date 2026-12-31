@@ -587,9 +587,27 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
             if (lotsWithEvent.Contains(lot.Id))
                 continue;
 
+            var firstEvent = true;
             foreach (var placeEvent in DemoPlaceEvents(lot.Id, spec.Type, position,
                          todaySp, now))
             {
+                // Banner de exemplo no primeiro evento de cada local:
+                // imagem abstrata embutida, pelo mesmo storage do upload
+                // real — só em evento recém-criado pelo seed, rodar de
+                // novo não mexe em banner que o dono tenha colocado.
+                if (firstEvent)
+                {
+                    var assets = LoadSeedPhotoAssets();
+                    if (assets.Count > 0)
+                    {
+                        var bytes = assets[position % assets.Count];
+                        await using var content = new MemoryStream(bytes);
+                        var url = await photoStorage.SaveEventImageAsync(
+                            placeEvent.Id, content, ".jpg", cancellationToken);
+                        placeEvent.SetImage(url, now);
+                    }
+                    firstEvent = false;
+                }
                 // Via DbSet: evento novo com Id já preenchido adicionado
                 // só pela navegação viraria Modified (UPDATE em vez de
                 // INSERT).

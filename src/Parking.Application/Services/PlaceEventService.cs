@@ -33,7 +33,7 @@ namespace Parking.Application.Services;
 /// </summary>
 public class PlaceEventService(IParkingLotRepository parkingLots,
     IPlaceEventRepository events, NotificationService notificationService,
-    PlanGate planGate, TimeProvider timeProvider)
+    PlanGate planGate, IPhotoStorage photoStorage, TimeProvider timeProvider)
 {
     /// <summary>Máximo de eventos por local (ativos + pausados).</summary>
     public const int MaxEventsPerLot = 30;
@@ -127,14 +127,103 @@ public class PlaceEventService(IParkingLotRepository parkingLots,
         return ToResponse(placeEvent);
     }
 
-    /// <summary>Exclui o evento da agenda. Outro dono/local: 404.</summary>
+    /// <summary>
+    /// Exclui o evento da agenda (o banner, se houver, sai do storage
+    /// best-effort depois de gravar). Outro dono/local: 404.
+    /// </summary>
     public async Task DeleteAsync(Guid ownerId, Guid parkingLotId, Guid eventId,
         CancellationToken cancellationToken = default)
     {
         var lot = await GetOwnedLotAsync(ownerId, parkingLotId, cancellationToken);
         var existing = await events.ListByLotAsync(lot.Id, cancellationToken);
-        events.Remove(FindEvent(existing, eventId));
+        var placeEvent = FindEvent(existing, eventId);
+        var imageUrl = placeEvent.ImageUrl;
+        events.Remove(placeEvent);
         await events.SaveChangesAsync(cancellationToken);
+        await DeleteImageBestEffortAsync(imageUrl, cancellationToken);
+    }
+
+    /// <summary>
+    /// Envia/troca o banner do evento (POST .../events/{eventId}/image,
+    /// multipart campo "file"): JPEG, PNG ou WebP de até 5 MB, mesma
+    /// validação real da galeria/avatar (PhotoValidation — arquivo
+    /// renomeado não passa; inválido é 400 em português e o banner
+    /// atual fica). Banner é parte da agenda: mesma trava de plano
+    /// (Plus ou acima) de criar/editar evento; remover é sempre
+    /// permitido. Salva em chave própria events/{eventId}/... e só
+    /// então apaga o anterior, best-effort. Devolve o evento
+    /// atualizado (PlaceEventResponse, com imageUrl). Outro
+    /// dono/local/evento: 404.
+    /// </summary>
+    public async Task<PlaceEventResponse> UploadImageAsync(Guid ownerId,
+        Guid parkingLotId, Guid eventId, Stream content, string? fileName,
+        string? contentType, long length,
+        CancellationToken cancellationToken = default)
+    {
+        var lot = await GetOwnedLotAsync(ownerId, parkingLotId, cancellationToken);
+        var existing = await events.ListByLotAsync(lot.Id, cancellationToken);
+        var placeEvent = FindEvent(existing, eventId);
+        await planGate.RequireAsync(ownerId, PlanFeature.Events,
+            cancellationToken);
+        var (buffered, extension) = await PhotoValidation.ValidateAsync(
+            new PhotoValidation.PhotoUpload(content, fileName, contentType, length),
+            cancellationToken);
+        await using var _ = buffered;
+
+        var previousImageUrl = placeEvent.ImageUrl;
+        var imageUrl = await photoStorage.SaveEventImageAsync(
+            placeEvent.Id, buffered, extension, cancellationToken);
+        try
+        {
+            placeEvent.SetImage(imageUrl, NowUtc());
+            await events.SaveChangesAsync(cancellationToken);
+        }
+        catch
+        {
+            await DeleteImageBestEffortAsync(imageUrl, cancellationToken);
+            throw;
+        }
+
+        if (!string.Equals(previousImageUrl, imageUrl, StringComparison.Ordinal))
+            await DeleteImageBestEffortAsync(previousImageUrl, cancellationToken);
+        return ToResponse(placeEvent);
+    }
+
+    /// <summary>
+    /// Remove o banner do evento (DELETE .../events/{eventId}/image):
+    /// imageUrl volta a null e o arquivo sai do storage best-effort
+    /// depois de gravar. Idempotente e sem trava de plano (remover é
+    /// sempre permitido, como excluir evento). Devolve o evento
+    /// atualizado.
+    /// </summary>
+    public async Task<PlaceEventResponse> RemoveImageAsync(Guid ownerId,
+        Guid parkingLotId, Guid eventId,
+        CancellationToken cancellationToken = default)
+    {
+        var lot = await GetOwnedLotAsync(ownerId, parkingLotId, cancellationToken);
+        var existing = await events.ListByLotAsync(lot.Id, cancellationToken);
+        var placeEvent = FindEvent(existing, eventId);
+        var previousImageUrl = placeEvent.ImageUrl;
+        if (previousImageUrl is not null)
+        {
+            placeEvent.ClearImage(NowUtc());
+            await events.SaveChangesAsync(cancellationToken);
+            await DeleteImageBestEffortAsync(previousImageUrl, cancellationToken);
+        }
+        return ToResponse(placeEvent);
+    }
+
+    private async Task DeleteImageBestEffortAsync(string? imageUrl,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await photoStorage.DeleteAsync(imageUrl, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Best-effort: o banner já saiu do banco.
+        }
     }
 
     // ----- público (sem login) -----
@@ -262,7 +351,8 @@ public class PlaceEventService(IParkingLotRepository parkingLots,
             today is null ? null : new TodayEventResponse(
                 today.Event.Id, today.Event.Title, CategoryCode(today.Event.Category),
                 Format(today.Event.StartTime), Format(today.Event.EndTime),
-                today.Event.CrossesMidnight, today.IsOngoing));
+                today.Event.CrossesMidnight, today.IsOngoing,
+                today.Event.ImageUrl));
     }
 
     // ----- apoio -----
@@ -445,7 +535,7 @@ public class PlaceEventService(IParkingLotRepository parkingLots,
         placeEvent.EventDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
         placeEvent.Weekday.HasValue ? (int)placeEvent.Weekday.Value : null,
         Format(placeEvent.StartTime), Format(placeEvent.EndTime),
-        placeEvent.CrossesMidnight, placeEvent.IsActive,
+        placeEvent.CrossesMidnight, placeEvent.IsActive, placeEvent.ImageUrl,
         AsUtc(placeEvent.CreatedAtUtc), AsUtc(placeEvent.UpdatedAtUtc));
 
     private static EventOccurrenceResponse ToOccurrenceResponse(Occurrence occurrence) =>
@@ -454,7 +544,7 @@ public class PlaceEventService(IParkingLotRepository parkingLots,
             occurrence.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             Format(occurrence.Event.StartTime), Format(occurrence.Event.EndTime),
             occurrence.Event.CrossesMidnight, occurrence.IsToday,
-            occurrence.IsOngoing);
+            occurrence.IsOngoing, occurrence.Event.ImageUrl);
 
     internal static string Format(TimeOnly time) =>
         time.ToString("HH:mm", CultureInfo.InvariantCulture);

@@ -104,6 +104,15 @@ public class PlaceEvent
     public TimeOnly EndTime { get; private set; }
     /// <summary>false = pausado pelo dono (fora do público).</summary>
     public bool IsActive { get; private set; }
+    /// <summary>
+    /// Banner opcional do evento (URL pública do storage — relativa
+    /// /uploads/events/... no Local, absoluta do bucket no S3/R2, mesmo
+    /// padrão das fotos de local e do avatar). Null = sem banner (o
+    /// público vê o card como sempre). É a arte da promoção/festa que o
+    /// dono sobe no editor de eventos; aparece no card da agenda
+    /// pública do detalhe e como miniatura do selo "Hoje" na busca.
+    /// </summary>
+    public string? ImageUrl { get; private set; }
     public DateTime CreatedAtUtc { get; private set; }
     public DateTime UpdatedAtUtc { get; private set; }
 
@@ -147,6 +156,22 @@ public class PlaceEvent
         StartTime = startTime;
         EndTime = endTime;
         IsActive = isActive;
+        UpdatedAtUtc = DateTime.SpecifyKind(nowUtc, DateTimeKind.Utc);
+    }
+
+    /// <summary>Define/troca o banner do evento (URL já salva no storage).</summary>
+    public void SetImage(string imageUrl, DateTime nowUtc)
+    {
+        if (string.IsNullOrWhiteSpace(imageUrl))
+            throw new DomainException("Banner do evento é obrigatório.");
+        ImageUrl = imageUrl.Trim();
+        UpdatedAtUtc = DateTime.SpecifyKind(nowUtc, DateTimeKind.Utc);
+    }
+
+    /// <summary>Remove o banner do evento (volta a null). Idempotente.</summary>
+    public void ClearImage(DateTime nowUtc)
+    {
+        ImageUrl = null;
         UpdatedAtUtc = DateTime.SpecifyKind(nowUtc, DateTimeKind.Utc);
     }
 

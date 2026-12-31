@@ -1025,6 +1025,10 @@ namespace Parking.Infrastructure.Data.Migrations.Postgres
                     b.Property<DateOnly?>("EventDate")
                         .HasColumnType("date");
 
+                    b.Property<string>("ImageUrl")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean");
 

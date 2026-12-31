@@ -24,11 +24,20 @@ public class LocalPhotoStorage(string uploadsRootPath) : IPhotoStorage
     /// <summary>Prefixo público das fotos de perfil.</summary>
     public const string AvatarPublicPrefix = "/uploads/avatars";
 
+    /// <summary>Prefixo público dos banners de evento.</summary>
+    public const string EventPublicPrefix = "/uploads/events";
+
     // Pasta irmã da de parking-lots: wwwroot/uploads/avatars.
     private string AvatarsRootPath => Path.Combine(
         Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(uploadsRootPath))
             ?? uploadsRootPath,
         "avatars");
+
+    // Pasta irmã da de parking-lots: wwwroot/uploads/events.
+    private string EventsRootPath => Path.Combine(
+        Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(uploadsRootPath))
+            ?? uploadsRootPath,
+        "events");
 
     public Task<string> SaveAsync(Guid parkingLotId, Stream content, string extension,
         CancellationToken cancellationToken = default) =>
@@ -38,6 +47,11 @@ public class LocalPhotoStorage(string uploadsRootPath) : IPhotoStorage
     public Task<string> SaveAvatarAsync(Guid userId, Stream content, string extension,
         CancellationToken cancellationToken = default) =>
         SaveUnderAsync(AvatarsRootPath, AvatarPublicPrefix, userId, content,
+            extension, cancellationToken);
+
+    public Task<string> SaveEventImageAsync(Guid eventId, Stream content, string extension,
+        CancellationToken cancellationToken = default) =>
+        SaveUnderAsync(EventsRootPath, EventPublicPrefix, eventId, content,
             extension, cancellationToken);
 
     private static async Task<string> SaveUnderAsync(string rootPath,
@@ -66,7 +80,10 @@ public class LocalPhotoStorage(string uploadsRootPath) : IPhotoStorage
             publicPath is not null
             && publicPath.StartsWith(AvatarPublicPrefix + "/", StringComparison.Ordinal)
                 ? (AvatarsRootPath, AvatarPublicPrefix)
-                : (uploadsRootPath, PublicPrefix);
+                : publicPath is not null
+                && publicPath.StartsWith(EventPublicPrefix + "/", StringComparison.Ordinal)
+                    ? (EventsRootPath, EventPublicPrefix)
+                    : (uploadsRootPath, PublicPrefix);
         if (string.IsNullOrWhiteSpace(publicPath)
             || !publicPath.StartsWith(publicPrefix + "/", StringComparison.Ordinal))
             return Task.CompletedTask;

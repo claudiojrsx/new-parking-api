@@ -36,6 +36,8 @@ public record PlaceEventResponse(
     bool CrossesMidnight,
     /// <summary>false = pausado (fora da agenda pública).</summary>
     bool IsActive,
+    /// <summary>Banner opcional do evento (URL pública); null = sem banner.</summary>
+    string? ImageUrl,
     DateTime CreatedAtUtc,
     DateTime UpdatedAtUtc);
 
@@ -85,7 +87,9 @@ public record EventOccurrenceResponse(
     /// <summary>Começa hoje — ou começou ontem e ainda está rolando (virada).</summary>
     bool IsToday,
     /// <summary>Está rolando agora (início inclusivo, fim exclusivo).</summary>
-    bool IsOngoing);
+    bool IsOngoing,
+    /// <summary>Banner opcional do evento (URL pública); null = sem banner.</summary>
+    string? ImageUrl);
 
 /// <summary>
 /// Agenda pública do local: ocorrências dos eventos ativos com início de
@@ -109,4 +113,6 @@ public record TodayEventResponse(
     string StartTime,
     string EndTime,
     bool CrossesMidnight,
-    bool IsOngoing);
+    bool IsOngoing,
+    /// <summary>Banner opcional do evento (URL pública) p/ miniatura do selo; null = sem banner.</summary>
+    string? ImageUrl);
