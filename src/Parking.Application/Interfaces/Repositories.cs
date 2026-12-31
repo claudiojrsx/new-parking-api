@@ -777,6 +777,17 @@ public interface IReservationRepository
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Reservas de todos os locais ATIVOS do dono, rastreadas e com
+    /// visitante e local carregados (central do dono,
+    /// GET /me/owner-reservations; rastreadas para a expiração
+    /// preguiçosa persistir). Local desativado fica de fora, igual às
+    /// ações do dono (404). Filtros (local/status/período/busca),
+    /// contadores, ordenação e teto são do serviço.
+    /// </summary>
+    Task<IReadOnlyList<Reservation>> ListByOwnerAsync(Guid ownerId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Reservas que consomem capacidade no intervalo [startsAtUtc,
     /// endsAtUtc): pendentes não expiradas (início ainda no futuro em
     /// <paramref name="nowUtc"/>) e confirmadas sobrepostas ao

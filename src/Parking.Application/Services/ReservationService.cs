@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using Parking.Application.Common;
 using Parking.Application.Dtos;
 using Parking.Application.Interfaces;
@@ -65,6 +66,9 @@ public class ReservationService(
 {
     /// <summary>Antecedência máxima do pedido.</summary>
     public const int MaxAdvanceDays = 30;
+
+    /// <summary>Teto de itens da central do dono (GET /me/owner-reservations).</summary>
+    public const int OwnerCentralMaxItems = 300;
 
     private static readonly TimeZoneInfo SaoPauloTimeZone =
         TimeZoneInfo.FindSystemTimeZoneById("America/Sao_Paulo");
@@ -267,6 +271,214 @@ public class ReservationService(
                 r.User?.Email))
             .ToList();
         return new ReservationListResponse(items);
+    }
+
+    /// <summary>
+    /// Central de reservas do dono (GET /me/owner-reservations): as
+    /// reservas de todos os locais ATIVOS do dono numa lista só, com
+    /// placeId/placeName/placeType e visitorName/visitorEmail em cada
+    /// item, o total de pendentes (pendingCount, badge) e os locais
+    /// ativos com pendentes por local (places, para o filtro da tela).
+    /// Sem locais/reservas: listas vazias e pendingCount 0. Leitura
+    /// SEM trava de plano: gerenciar reserva já feita nunca trava —
+    /// a trava é só do pedido novo e de ligar/configurar (ver
+    /// CreateAsync/UpdateSettingsAsync). As ações continuam nas rotas
+    /// por local (/parking-lots/{id}/reservations/{reservationId}/...).
+    ///
+    /// Filtros (todos opcionais, combináveis):
+    /// - placeId: só aquele local. Id malformado é 400; id de outro
+    ///   dono, inexistente ou de local desativado devolve items vazio
+    ///   (é filtro, não recurso: não vaza existência nem vira 404;
+    ///   pendingCount/places seguem sendo os do dono).
+    /// - status: um dos sete códigos (pending/confirmed/rejected/
+    ///   cancelled/completed/noShow/expired); inválido é 400.
+    /// - period (padrão upcoming; inválido é 400):
+    ///   today = início no dia de hoje em America/Sao_Paulo, qualquer
+    ///   status (a agenda do dia, inclusive já concluída/cancelada);
+    ///   upcoming = ainda não terminou, início de hoje em diante
+    ///   (inclui hoje futuro e a que está rolando) e status vivo
+    ///   (pending/confirmed — recusada/cancelada futura não é
+    ///   "próxima", igual à ordenação das outras listas);
+    ///   past = já terminou ou status final (rejected/cancelled/
+    ///   completed/noShow/expired, mesmo com início futuro, ex.:
+    ///   cancelada de amanhã); all = tudo.
+    /// - search: trecho do nome, e-mail ou telefone do visitante, sem
+    ///   acento nem caixa; telefone também casa só pelos dígitos
+    ///   (buscar 999990000 acha (13) 99999-0000).
+    ///
+    /// Listar expira preguiçosamente as pendentes vencidas de todos os
+    /// locais do dono antes de filtrar/contar (mesmo mecanismo das
+    /// outras listas, com reservationChanged do que expirou).
+    /// pendingCount e places[].pendingCount contam pendentes não
+    /// expiradas SEM os filtros da consulta. Ordenação: today e
+    /// upcoming por início crescente (cronologia manda; pendente não
+    /// fura a fila — o badge e o filtro de status sinalizam), past
+    /// por início decrescente, all próximas primeiro e depois
+    /// histórico (mesma ordem das outras listas). Teto de
+    /// <see cref="OwnerCentralMaxItems"/> itens depois de filtrar e
+    /// ordenar (contadores não são afetados pelo teto).
+    /// </summary>
+    public async Task<OwnerReservationsResponse> ListOwnerCentralAsync(
+        Guid ownerId, string? placeId, string? status, string? period,
+        string? search, CancellationToken cancellationToken = default)
+    {
+        await GetUserOrThrowAsync(ownerId, cancellationToken);
+        var placeFilter = ParsePlaceIdFilter(placeId);
+        var statusFilter = ParseStatusFilter(status);
+        var periodFilter = ParsePeriodFilter(period);
+        var now = NowUtc();
+
+        var places = (await parkingLots.ListAllByOwnerAsync(
+                ownerId, cancellationToken))
+            .Where(lot => lot.IsActive)
+            .ToList();
+        var rows = await reservations.ListByOwnerAsync(
+            ownerId, cancellationToken);
+        await ExpireLazilyAsync(rows, now, cancellationToken);
+
+        // Contadores sem filtro: pendente depois da expiração
+        // preguiçosa é pendente de verdade (início no futuro).
+        var pendingByPlace = rows
+            .Where(r => r.Status == Reservation.StatusPending)
+            .GroupBy(r => r.ParkingLotId)
+            .ToDictionary(g => g.Key, g => g.Count());
+        var placeItems = places
+            .Select(lot => new OwnerReservationPlaceResponse(
+                lot.Id, lot.Name, OwnerAccess.PlaceTypeCode(lot.Type),
+                pendingByPlace.GetValueOrDefault(lot.Id)))
+            .ToList();
+
+        var todayStartUtc = SaoPauloDayStartUtc(now, addDays: 0);
+        var tomorrowStartUtc = SaoPauloDayStartUtc(now, addDays: 1);
+        bool InPeriod(Reservation r) => periodFilter switch
+        {
+            OwnerPeriod.Today =>
+                r.StartsAtUtc >= todayStartUtc
+                && r.StartsAtUtc < tomorrowStartUtc,
+            OwnerPeriod.Upcoming =>
+                r.Status is Reservation.StatusPending
+                    or Reservation.StatusConfirmed
+                && r.EndsAtUtc > now
+                && r.StartsAtUtc >= todayStartUtc,
+            OwnerPeriod.Past =>
+                r.EndsAtUtc <= now || IsFinalStatus(r.Status),
+            _ => true,
+        };
+
+        var filtered = rows
+            .Where(r => placeFilter is null
+                        || r.ParkingLotId == placeFilter.Value)
+            .Where(r => statusFilter is null || r.Status == statusFilter)
+            .Where(InPeriod)
+            .Where(r => MatchesSearch(r, search))
+            .ToList();
+        var ordered = periodFilter switch
+        {
+            OwnerPeriod.Past => filtered
+                .OrderByDescending(r => r.StartsAtUtc)
+                .ThenByDescending(r => r.CreatedAtUtc)
+                .ToList(),
+            OwnerPeriod.All => OrderUpcomingFirst(filtered, now),
+            _ => filtered
+                .OrderBy(r => r.StartsAtUtc)
+                .ThenBy(r => r.CreatedAtUtc)
+                .ToList(),
+        };
+        var items = ordered
+            .Take(OwnerCentralMaxItems)
+            .Select(r => ToResponse(r, r.ParkingLot!,
+                r.User?.Name ?? string.Empty, r.User?.Email))
+            .ToList();
+        return new OwnerReservationsResponse(
+            items, pendingByPlace.Values.Sum(), placeItems);
+    }
+
+    private enum OwnerPeriod { Today, Upcoming, Past, All }
+
+    private static bool IsFinalStatus(string status) =>
+        status is Reservation.StatusRejected
+            or Reservation.StatusCancelled
+            or Reservation.StatusCompleted
+            or Reservation.StatusNoShow
+            or Reservation.StatusExpired;
+
+    private static Guid? ParsePlaceIdFilter(string? placeId)
+    {
+        if (string.IsNullOrWhiteSpace(placeId))
+            return null;
+        return Guid.TryParse(placeId.Trim(), out var parsed)
+            ? parsed
+            : throw new ValidationException(
+                "Local inválido (placeId): informe o id do local ou " +
+                "deixe vazio para ver todos os seus locais.");
+    }
+
+    private static OwnerPeriod ParsePeriodFilter(string? period)
+    {
+        if (string.IsNullOrWhiteSpace(period))
+            return OwnerPeriod.Upcoming;
+        return period.Trim().ToLowerInvariant() switch
+        {
+            "today" => OwnerPeriod.Today,
+            "upcoming" => OwnerPeriod.Upcoming,
+            "past" => OwnerPeriod.Past,
+            "all" => OwnerPeriod.All,
+            _ => throw new ValidationException(
+                "Período inválido (period). Use today, upcoming, past " +
+                "ou all."),
+        };
+    }
+
+    /// <summary>
+    /// Meia-noite de São Paulo do dia de <paramref name="nowUtc"/>
+    /// (mais <paramref name="addDays"/> dias locais), em UTC.
+    /// </summary>
+    private static DateTime SaoPauloDayStartUtc(DateTime nowUtc, int addDays)
+    {
+        var local = TimeZoneInfo.ConvertTimeFromUtc(
+            DateTime.SpecifyKind(nowUtc, DateTimeKind.Utc),
+            SaoPauloTimeZone);
+        return TimeZoneInfo.ConvertTimeToUtc(
+            local.Date.AddDays(addDays), SaoPauloTimeZone);
+    }
+
+    /// <summary>
+    /// Busca da central: trecho sem acento/caixa no nome, e-mail ou
+    /// telefone do visitante; telefone também pelos dígitos puros.
+    /// </summary>
+    private static bool MatchesSearch(Reservation reservation, string? search)
+    {
+        if (string.IsNullOrWhiteSpace(search))
+            return true;
+        var term = NormalizeSearch(search);
+        if (NormalizeSearch(reservation.User?.Name).Contains(term)
+            || NormalizeSearch(reservation.User?.Email).Contains(term)
+            || NormalizeSearch(reservation.Phone).Contains(term))
+            return true;
+        var digits = DigitsOnly(search);
+        return digits.Length > 0
+               && DigitsOnly(reservation.Phone).Contains(digits);
+    }
+
+    private static string DigitsOnly(string? value) =>
+        value is null
+            ? string.Empty
+            : new string(value.Where(char.IsAsciiDigit).ToArray());
+
+    /// <summary>Sem acento e sem caixa, igual à busca pública de locais.</summary>
+    private static string NormalizeSearch(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return string.Empty;
+        var decomposed = value.Trim().Normalize(NormalizationForm.FormD);
+        var builder = new StringBuilder(decomposed.Length);
+        foreach (var c in decomposed)
+            if (CharUnicodeInfo.GetUnicodeCategory(c)
+                != UnicodeCategory.NonSpacingMark)
+                builder.Append(c);
+        return builder.ToString()
+            .Normalize(NormalizationForm.FormC)
+            .ToLowerInvariant();
     }
 
     /// <summary>

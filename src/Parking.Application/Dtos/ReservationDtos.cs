@@ -109,6 +109,36 @@ public record ReservationListResponse(
     IReadOnlyList<ReservationResponse> Items);
 
 /// <summary>
+/// Um local do dono no filtro da central de reservas
+/// (GET /me/owner-reservations): id, nome, tipo (mesmo código de
+/// placeType) e quantos pedidos pendentes não expirados ele tem —
+/// o contador é do local inteiro, sem os filtros da consulta.
+/// Só locais ativos entram (local desativado não aparece nem traz
+/// reservas na central, igual às ações do dono, que respondem 404).
+/// </summary>
+public record OwnerReservationPlaceResponse(
+    Guid Id,
+    string Name,
+    string Type,
+    int PendingCount);
+
+/// <summary>
+/// Central de reservas do dono (GET /me/owner-reservations): as
+/// reservas de TODOS os locais ativos do dono numa lista só, já com
+/// placeId/placeName/placeType e visitorName/visitorEmail de cada
+/// item (mesmo <see cref="ReservationResponse"/> da lista por local).
+/// <paramref name="PendingCount"/> é o total de pendentes não
+/// expiradas do dono (badge), sem os filtros da consulta — igual à
+/// soma dos pendingCount de <paramref name="Places"/>, que lista os
+/// locais ativos do dono (nome crescente) para o filtro da tela.
+/// Sem locais ou sem reservas: items/places vazios e pendingCount 0.
+/// </summary>
+public record OwnerReservationsResponse(
+    IReadOnlyList<ReservationResponse> Items,
+    int PendingCount,
+    IReadOnlyList<OwnerReservationPlaceResponse> Places);
+
+/// <summary>
 /// Configuração de reservas do local do dono
 /// (PUT /parking-lots/{id}/reservations/settings): liga/desliga e a
 /// capacidade reservável por horário sobreposto (1–200; vagas no

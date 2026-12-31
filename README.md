@@ -265,6 +265,7 @@ para cair no ponto correto do mapa. Para ver só um tipo:
 | DELETE | `/me/push-subscriptions` | Bearer | Remove assinatura push (`{ endpoint }`), idempotente; alheia não remove nem vaza existência → 204 |
 | POST | `/public/parking-lots/{id}/reservations` | Bearer | Pede reserva de mesa/vaga (exige login; nasce `pending`) — seção **Reserva de mesa e vaga** |
 | GET | `/me/reservations` | Bearer | Reservas da conta (`{ items }`, próximas primeiro, depois histórico) |
+| GET | `/me/owner-reservations?placeId=&status=&period=today\|upcoming\|past\|all&search=` | Bearer | Central de reservas do dono: reservas de todos os locais ativos da conta (`{ items, pendingCount, places }`, sem trava de plano) — seção **Reserva de mesa e vaga** |
 | POST | `/me/reservations/{id}/cancel` | Bearer | Visitante cancela a própria reserva antes do início (alheia = 404) |
 | GET | `/parking-lots/{id}/reservations?status=&date=` | Bearer | Reservas do local do dono, com `visitorName`/`visitorEmail` (outro dono = 404) |
 | PUT | `/parking-lots/{id}/reservations/settings` | Bearer | Liga/desliga reservas e define a capacidade (`{ enabled, capacity }` 1–200) |
@@ -2139,6 +2140,44 @@ primeiro), **depois o histórico** (início mais recente primeiro). A
 lista do dono aceita `?status=` (um dos sete códigos; inválido é 400)
 e `?date=YYYY-MM-DD` (dia local `America/Sao_Paulo` do início;
 formato inválido é 400).
+
+**Central de reservas do dono** — `GET /me/owner-reservations` junta
+as reservas de **todos os locais ativos** da conta numa lista só
+(dono com vários locais não precisa abrir local por local), **sem
+trava de plano** (gerenciar reserva já feita nunca trava; a trava é
+só do pedido novo e de ligar/configurar) e **sem migration**. Devolve
+`{ items, pendingCount, places }`: cada item é o mesmo DTO da lista
+por local, com `placeId`/`placeName`/`placeType` e
+`visitorName`/`visitorEmail`; `pendingCount` é o total de pendentes
+não expiradas do dono (badge) e `places: [{ id, name, type,
+pendingCount }]` lista os locais ativos (nome crescente) com
+pendentes por local — os dois contadores **ignoram os filtros** da
+consulta. Conta sem locais/reservas devolve listas vazias e
+`pendingCount: 0`; local desativado não aparece nem traz reservas
+(igual às ações do dono, que respondem 404 nele). Filtros opcionais
+combináveis: `placeId` (um local; de outro dono/inexistente/
+desativado devolve `items` vazio sem vazar existência, id malformado
+é 400), `status` (os sete códigos; inválido é 400), `period`
+(padrão `upcoming`; inválido é 400) e `search` (trecho do
+nome/e-mail/telefone do visitante, sem acento/caixa; telefone também
+pelos dígitos puros). Períodos: `today` = início no dia de hoje em
+`America/Sao_Paulo`, qualquer status (agenda do dia); `upcoming` =
+ainda não terminou, início de hoje em diante (inclui hoje futuro e a
+que está rolando) e status vivo (`pending`/`confirmed` — cancelada
+de amanhã não é "próxima"); `past` = já terminou ou status final
+(`rejected`/`cancelled`/`completed`/`noShow`/`expired`, mesmo com
+início futuro); `all` = tudo. Listar expira preguiçosamente as
+pendentes vencidas de todos os locais antes de filtrar/contar, como
+nas outras listas. Ordenação: `today`/`upcoming` por início
+crescente (pendente não fura a fila — badge e filtro de status
+sinalizam), `past` por início decrescente, `all` próximas primeiro e
+depois histórico; **teto de 300 itens** (contadores fora do teto).
+As ações **não** foram duplicadas: confirmar/recusar/cancelar/
+concluir/falta continuam em
+`/parking-lots/{id}/reservations/{reservationId}/...`, e o tempo
+real já empurrava `reservationChanged` para o dono na criação do
+pedido (genérico e agendamento de estúdio, pós-commit, para os dois
+lados) — a central só recarrega ao receber o evento.
 
 **Avisos** (central, categoria **`reservations`**, preferência
 `reservations` padrão ligada; `PUT /me/notification-preferences` com

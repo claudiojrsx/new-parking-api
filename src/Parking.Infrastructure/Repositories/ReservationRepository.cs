@@ -32,6 +32,16 @@ public class ReservationRepository(ParkingDbContext db) : IReservationRepository
             .Where(r => r.ParkingLotId == parkingLotId)
             .ToListAsync(cancellationToken);
 
+    public async Task<IReadOnlyList<Reservation>> ListByOwnerAsync(
+        Guid ownerId, CancellationToken cancellationToken = default) =>
+        await db.Reservations
+            .Include(r => r.ParkingLot)
+            .Include(r => r.User)
+            .Include(r => r.Services)
+            .Where(r => r.ParkingLot!.OwnerId == ownerId
+                        && r.ParkingLot.IsActive)
+            .ToListAsync(cancellationToken);
+
     public async Task<IReadOnlyList<Reservation>> ListOverlappingAsync(
         Guid parkingLotId, DateTime startsAtUtc, DateTime endsAtUtc,
         DateTime nowUtc, CancellationToken cancellationToken = default) =>
