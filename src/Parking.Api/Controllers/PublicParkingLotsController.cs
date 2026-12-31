@@ -164,11 +164,23 @@ public class PublicParkingLotsController(
         [FromQuery] string? type = null,
         [FromQuery] bool onlyWithCoupon = false,
         [FromQuery] bool onlyHappeningToday = false,
+        [FromQuery] string? city = null,
         CancellationToken cancellationToken = default) =>
         Ok(await parkingLotService.SearchPublicAsync(
             search, neighborhood, latitude, longitude, radiusKm, onlyAvailable,
             onlyOpenNow, amenities, sort, minRating, type, onlyWithCoupon,
-            onlyHappeningToday, cancellationToken));
+            onlyHappeningToday, city, cancellationToken));
+
+    /// <summary>
+    /// Cidades com locais ativos e aprovados (seletor principal da
+    /// busca): nome, UF, slug (?cidade=), contagem e centro do mapa.
+    /// A cidade é derivada do endereço cadastrado.
+    /// </summary>
+    [HttpGet("cities")]
+    [ProducesResponseType(typeof(IReadOnlyList<PublicCityResponse>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<IReadOnlyList<PublicCityResponse>>> Cities(
+        CancellationToken cancellationToken = default) =>
+        Ok(await parkingLotService.ListPublicCitiesAsync(cancellationToken));
 
     /// <summary>
     /// Locais ativos de uma lista de ids (favoritos do aparelho):

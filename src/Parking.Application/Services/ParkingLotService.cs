@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using Parking.Application.Common;
 using Parking.Application.Dtos;
@@ -739,7 +740,7 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
         double? radiusKm, bool onlyAvailable, bool onlyOpenNow = false,
         string? amenities = null, string? sort = null, double? minRating = null,
         string? type = null, bool onlyWithCoupon = false,
-        bool onlyHappeningToday = false,
+        bool onlyHappeningToday = false, string? city = null,
         CancellationToken cancellationToken = default)
     {
         var typeFilter = ParseTypeFilter(type);
@@ -794,6 +795,13 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
         var neighborhoodTerm = Normalize(neighborhood);
         if (neighborhoodTerm.Length > 0)
             lots = lots.Where(lot => Normalize(lot.Neighborhood).Contains(neighborhoodTerm)).ToList();
+
+        // Cidade derivada do endereço (não há coluna própria): casa pelo
+        // slug de ?cidade= ou pelo nome, sem acentos.
+        var cityTerm = CitySlug(city);
+        if (cityTerm.Length > 0)
+            lots = lots.Where(lot =>
+                ParseCity(lot.Address) is { } parsed && CitySlug(parsed.Name) == cityTerm).ToList();
 
         // Média/contagem das avaliações visíveis de todos os lotes numa
         // consulta só (sem N+1), para os cards, o filtro e a ordenação.
@@ -888,6 +896,67 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
             couponCounts.GetValueOrDefault(r.Lot.Id),
             eventSummaries[r.Lot.Id])).ToList();
     }
+
+
+    /// <summary>
+    /// Cidades com locais ativos e aprovados, para o seletor principal
+    /// da busca: nome/UF derivados do endereço, contagem e centro pela
+    /// mediana das coordenadas (robusto a pino fora do lugar). Ordenado
+    /// por contagem (maior primeiro) e nome.
+    /// </summary>
+    public async Task<IReadOnlyList<PublicCityResponse>> ListPublicCitiesAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var lots = await parkingLots.ListActiveAsync(false, cancellationToken);
+        return lots
+            .Select(lot => (Lot: lot, City: ParseCity(lot.Address)))
+            .Where(x => x.City is not null)
+            .GroupBy(x => (x.City!.Value.Name, x.City!.Value.State))
+            .Select(group => new PublicCityResponse(
+                group.Key.Name,
+                group.Key.State,
+                CitySlug(group.Key.Name),
+                group.Count(),
+                Median(group.Select(x => x.Lot.Latitude)),
+                Median(group.Select(x => x.Lot.Longitude))))
+            .OrderByDescending(city => city.PlaceCount)
+            .ThenBy(city => city.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
+    }
+
+    private static double Median(IEnumerable<double> values)
+    {
+        var ordered = values.OrderBy(v => v).ToList();
+        var middle = ordered.Count / 2;
+        return ordered.Count % 2 == 1
+            ? ordered[middle]
+            : (ordered[middle - 1] + ordered[middle]) / 2;
+    }
+
+    // Endereço cadastrado termina em "Cidade - UF" ou "Cidade/UF"
+    // (às vezes com número/complemento antes: "6635 (anexo) - Praia
+    // Grande - SP"). A cidade é o trecho de letras/espaços colado no UF.
+    private static readonly Regex CityFromAddress = new(
+        @"([A-Za-zÀ-ÖØ-öø-ÿ' ]+?)\s*(?:-|/)\s*([A-Z]{2})\s*$",
+        RegexOptions.Compiled);
+
+    private static (string Name, string State)? ParseCity(string? address)
+    {
+        if (string.IsNullOrWhiteSpace(address)) return null;
+        var match = CityFromAddress.Match(address.Trim());
+        if (!match.Success) return null;
+        var name = match.Groups[1].Value.Trim(' ', '-', ',');
+        // Complemento antes da cidade ("Lj 06 - Enseada, Guarujá"):
+        // fica só o trecho depois da última vírgula/hífen.
+        var cut = Math.Max(name.LastIndexOf(','), name.LastIndexOf('-'));
+        if (cut >= 0) name = name[(cut + 1)..].Trim();
+        if (name.Length < 2) return null;
+        return (name, match.Groups[2].Value);
+    }
+
+    /// <summary>Slug de ?cidade=: minúsculas sem acentos, espaços viram hífen.</summary>
+    private static string CitySlug(string? name) =>
+        Normalize(name).Replace(' ', '-');
 
     /// <summary>Detalhe público de um local ativo; 404 se não existir ou estiver inativo.</summary>
     public async Task<PublicParkingLotResponse> GetPublicAsync(Guid id,

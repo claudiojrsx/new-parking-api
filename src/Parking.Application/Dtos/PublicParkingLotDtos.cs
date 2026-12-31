@@ -117,3 +117,17 @@ public record PublicParkingLotResponse(
     /// estacionamento, mesas nos demais (horários no estúdio).
     /// </summary>
     int ReservationCapacity);
+
+/// <summary>
+/// Cidade com locais públicos aprovados (filtro principal da busca):
+/// derivada do endereço cadastrado ("..., Bairro, Cidade - UF"), com
+/// contagem e centro (mediana das coordenadas) para o mapa voar até lá.
+/// Slug é o valor estável de ?cidade= na URL do front.
+/// </summary>
+public record PublicCityResponse(
+    string Name,
+    string State,
+    string Slug,
+    int PlaceCount,
+    double Latitude,
+    double Longitude);
