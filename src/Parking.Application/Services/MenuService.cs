@@ -7,8 +7,8 @@ namespace Parking.Application.Services;
 
 /// <summary>
 /// Cardápio dos locais que não são estacionamento (quiosque, bar,
-/// pizzaria, café e sorveteria; no estúdio de beleza é a lista de
-/// serviços, na mesma
+/// pizzaria, café, sorveteria e padaria; no estúdio de beleza é a lista
+/// de serviços e na perfumaria é o catálogo de produtos, na mesma
 /// estrutura): categorias ordenadas com
 /// itens (nome, descrição, preço, disponibilidade, destaque e foto).
 /// Estacionamento não tem cardápio — na área do dono as rotas retornam
@@ -31,7 +31,10 @@ namespace Parking.Application.Services;
 /// adicionais opcionais com teto — sem reuso entre itens) e estoque
 /// finito opcional (null = ilimitado). O editor é o mesmo para todos
 /// os tipos com cardápio, sem trava de plano (como o cardápio inteiro
-/// sempre foi); quem consome é a comanda, que é Pro. No estúdio,
+/// sempre foi — catálogo de perfumaria inclusive, plano Essencial);
+/// quem consome é a comanda, que é Pro (perfumaria não tem comanda:
+/// o estoque dela é só o esgotado público do catálogo, gerido pelo
+/// dono neste CRUD). No estúdio,
 /// adicionais/estoque são só cadastro — a agenda ignora. Cardápio
 /// público expõe stockQuantity/isSoldOut e só opções disponíveis; o
 /// do dono expõe tudo, com isAvailable de cada opção.
@@ -632,7 +635,8 @@ public class MenuService(IParkingLotRepository parkingLots, IMenuRepository menu
         if (lot.Type == PlaceType.Parking)
             throw new ValidationException(
                 "Cardápio só se aplica a quiosques de praia, bares, pizzarias, " +
-                "cafés, sorveterias e estúdios de beleza (lista de serviços). " +
+                "cafés, sorveterias, padarias, estúdios de beleza (lista de " +
+                "serviços) e perfumarias (catálogo de produtos). " +
                 "Este local é um estacionamento: ele usa tabela de preços e vagas, " +
                 "sem cardápio.");
         return lot;

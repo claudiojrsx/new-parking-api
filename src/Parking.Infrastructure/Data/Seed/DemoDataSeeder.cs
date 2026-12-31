@@ -23,13 +23,15 @@ public record DemoSeedResult(bool UserCreated, string DemoUserName,
     int BeautyStudiosCreated = 0, int BeautyStudiosAlreadyExisted = 0,
     int IceCreamShopsCreated = 0, int IceCreamShopsAlreadyExisted = 0,
     int BakeriesCreated = 0, int BakeriesAlreadyExisted = 0,
+    int PerfumeriesCreated = 0, int PerfumeriesAlreadyExisted = 0,
     int StudioProfessionalsCreated = 0,
     int MenuOrderTablesCreated = 0);
 
 /// <summary>
-/// Seed de demonstração: usuário dono demo + 34 locais fictícios — 12
+/// Seed de demonstração: usuário dono demo + 36 locais fictícios — 12
 /// estacionamentos, 6 quiosques de praia, 6 bares, 2 pizzarias, 2 cafés,
-/// 2 estúdios de beleza, 2 sorveterias e 2 padarias (nomes inventados, sem
+/// 2 estúdios de beleza, 2 sorveterias, 2 padarias e 2 perfumarias
+/// (nomes inventados, sem
 /// marcas reais; os endereços de exemplo ficam em bairros de Santos, mas
 /// é só dado de demonstração — o sistema é para várias cidades) — para
 /// exercitar busca, mapa, galeria de fotos e "aberto agora" com volume de
@@ -187,7 +189,8 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
         var rewardsCreated = await SeedDemoRewardAsync(demoLots, cancellationToken);
 
         // Reservas de mesa/vaga/horário de exemplo: ligadas nos 2
-        // primeiros de cada tipo (capacidades 10/8/6/8/6/4/6), só onde ainda
+        // primeiros de cada tipo reservável (capacidades
+        // 10/8/6/8/6/4/6/6; perfumaria sem reserva), só onde ainda
         // estiver desligado. Sem reserva fictícia e sem aviso: quem
         // testar pede a dele de verdade com outra conta.
         var reservationsEnabled = await SeedDemoReservationsAsync(
@@ -305,6 +308,8 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
             existingByType.GetValueOrDefault(PlaceType.IceCreamShop),
             createdByType.GetValueOrDefault(PlaceType.Bakery),
             existingByType.GetValueOrDefault(PlaceType.Bakery),
+            createdByType.GetValueOrDefault(PlaceType.Perfumery),
+            existingByType.GetValueOrDefault(PlaceType.Perfumery),
             studioProfessionalsCreated, menuOrderTablesCreated);
     }
 
@@ -363,7 +368,8 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
     /// Campanhas de cupom de exemplo no primeiro local de cada tipo:
     /// estacionamento ("10% na primeira hora"), quiosque
     /// ("Caipirinha em dobro"), bar ("Porção grátis acima de
-    /// R$ 80"), pizzaria, café, estúdio de beleza e sorveteria, ativas e
+    /// R$ 80"), pizzaria, café, estúdio de beleza, sorveteria, padaria
+    /// e perfumaria, ativas e
     /// válidas por
     /// 60 dias a partir da primeira execução
     /// do seed. Idempotente por lote: só cria onde o local ainda não tiver
@@ -409,6 +415,10 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
                 "Café da manhã com pão de queijo grátis",
                 "No café da manhã completo, mostre o código e ganhe um pão " +
                 "de queijo da casa. Um cupom por pessoa, válido até as 11h.", 50),
+            (demoLots.FirstOrDefault(d => d.Spec.Type == PlaceType.Perfumery).Lot,
+                "15% no kit presente",
+                "Mostre o código e ganhe 15% de desconto no kit presente, " +
+                "com embalagem para presente inclusa. Um cupom por pessoa.", 50),
         };
         var targetIds = targets
             .Where(t => t.Lot is not null)
@@ -486,9 +496,10 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
 
     /// <summary>
     /// Reservas de mesa/vaga/horário de exemplo: liga as reservas nos
-    /// dois primeiros de cada tipo da lista (estacionamento 10 vagas,
-    /// quiosque 8 mesas, bar 6 mesas, pizzaria 8 mesas, café 6 mesas,
-    /// estúdio de beleza 4 horários, sorveteria 6 mesas e padaria 6 mesas),
+    /// dois primeiros de cada tipo reservável da lista (estacionamento
+    /// 10 vagas, quiosque 8 mesas, bar 6 mesas, pizzaria 8 mesas, café
+    /// 6 mesas, estúdio de beleza 4 horários, sorveteria 6 mesas e
+    /// padaria 6 mesas; perfumaria não tem reserva e fica fora),
     /// só onde ainda estiver desligado — local já ligado (pelo seed
     /// anterior ou pelo dono, com a capacidade que ele escolheu) fica
     /// intocado, então rodar de novo não muda nada. Nenhuma reserva
@@ -499,6 +510,7 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
         CancellationToken cancellationToken)
     {
         var targets = demoLots
+            .Where(d => d.Spec.Type != PlaceType.Perfumery)
             .GroupBy(d => d.Spec.Type)
             .SelectMany(group => group.Take(2))
             .ToList();
@@ -776,6 +788,34 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
             yield break;
         }
 
+        if (type == PlaceType.Perfumery)
+        {
+            yield return Weekly("Sábado de amostras",
+                PlaceEventCategory.Promotion,
+                "Sábado tem amostras das fragrâncias da casa para " +
+                "experimentar na loja, sem compromisso.",
+                DayOfWeek.Saturday, "10:00", "16:00");
+            yield return (position % 2) switch
+            {
+                0 => Weekly("Embalagem para presente grátis na quinta",
+                    PlaceEventCategory.Promotion,
+                    "Na quinta, kits e perfumes saem com embalagem para " +
+                    "presente por conta da casa.",
+                    DayOfWeek.Thursday, "10:00", "18:00"),
+                _ => Weekly("Encomendas com desconto na quarta",
+                    PlaceEventCategory.Promotion,
+                    "Encomendas fechadas até quarta têm desconto especial " +
+                    "e retirada na loja.",
+                    DayOfWeek.Wednesday, "10:00", "18:00"),
+            };
+            yield return OneOff("Lançamento da fragrância da estação",
+                PlaceEventCategory.Other,
+                "Apresentação da fragrância nova, com tester e amostras " +
+                "para quem passar na loja.",
+                oneOffDate, "10:00", "17:00");
+            yield break;
+        }
+
         if (type == PlaceType.IceCreamShop)
         {
             yield return Weekly("Self-service em dobro na quarta",
@@ -888,7 +928,8 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
     }
 
     /// <summary>
-    /// Cardápio fictício completo dos quiosques/bares de exemplo
+    /// Cardápio/catálogo fictício completo dos exemplos que não são
+    /// estacionamento
     /// (<see cref="DemoMenus"/>): categorias típicas do perfil, itens com
     /// nomes/descrições/preços plausíveis, destaques, um esgotado em
     /// alguns e fotos abstratas no tema (mesmos assets embutidos da
@@ -940,7 +981,7 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
                     var item = MenuItem.Create(category.Id, lot.Id, itemSpec.Name,
                         itemSpec.Description, itemSpec.Price, itemSpec.Available,
                         itemSpec.Featured, itemOrder, DateTime.UtcNow,
-                        itemSpec.DurationMinutes);
+                        itemSpec.DurationMinutes, itemSpec.StockQuantity);
                     if (itemSpec.Photo && assets.Count > 0)
                     {
                         var asset = assets[photoIndex++ % assets.Count];
@@ -1257,6 +1298,7 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
                     PlaceType.BeautyStudio => weekend ? 1.2 : 1.0,
                     PlaceType.IceCreamShop => weekend ? 1.9 : 1.0,
                     PlaceType.Bakery => weekend ? 1.4 : 1.15,
+                    PlaceType.Perfumery => weekend ? 1.5 : 1.0,
                     _ => weekend
                         ? beachNeighborhoods.Contains(spec.Neighborhood) ? 1.9
                             : spec.Neighborhood == "Centro" ? 0.35 : 0.9
@@ -1320,7 +1362,8 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
         // Janela do dia em que cada tipo recebe movimento: estacionamento
         // em horário comercial/de praia, quiosque de dia, bar e pizzaria
         // à noite, café de manhã/tarde, estúdio em horário comercial e
-        // sorveteria da tarde até a noite e padaria desde cedo.
+        // sorveteria da tarde até a noite, padaria desde cedo e
+        // perfumaria em horário comercial.
         var (firstHour, hourSpan) = placeType switch
         {
             PlaceType.BeachKiosk => (8, 12),
@@ -1330,6 +1373,7 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
             PlaceType.BeautyStudio => (9, 10),
             PlaceType.IceCreamShop => (11, 11),
             PlaceType.Bakery => (6, 13),
+            PlaceType.Perfumery => (9, 10),
             _ => (7, 16),
         };
         for (var i = 0; i < count; i++)
@@ -1459,6 +1503,10 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
             (PlaceType.Bakery, 4) => BakeryFourStarComments,
             (PlaceType.Bakery, 3) => BakeryThreeStarComments,
             (PlaceType.Bakery, _) => BakeryLowStarComments,
+            (PlaceType.Perfumery, 5) => PerfumeryFiveStarComments,
+            (PlaceType.Perfumery, 4) => PerfumeryFourStarComments,
+            (PlaceType.Perfumery, 3) => PerfumeryThreeStarComments,
+            (PlaceType.Perfumery, _) => PerfumeryLowStarComments,
             (_, 5) => FiveStarComments,
             (_, 4) => FourStarComments,
             (_, 3) => ThreeStarComments,
@@ -1735,6 +1783,33 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
         "Pão dormido vendido como fresco no domingo de manhã.",
     ];
 
+    private static readonly string[] PerfumeryFiveStarComments =
+    [
+        "Atendimento impecável: testei várias fragrâncias com amostras e saí com o perfume perfeito.",
+        "Kit presente lindo, embalagem caprichada e preço justo. Minha perfumaria oficial do bairro.",
+        "Encomendei um perfume difícil de achar e chegou no prazo combinado. Recomendo demais.",
+        "Loja cheirosa, equipe que entende de fragrância e não empurra produto. Nota dez.",
+    ];
+
+    private static readonly string[] PerfumeryFourStarComments =
+    [
+        "Perfumes ótimos e amostras generosas, só achei os kits um pouco caros.",
+        "Atendimento cordial e boa variedade. No sábado a loja enche um pouco.",
+        "Comprei um presente com embalagem linda. Faltou só a miniatura que eu queria.",
+    ];
+
+    private static readonly string[] PerfumeryThreeStarComments =
+    [
+        "Cumpre o básico, mas o perfume que eu procurava estava esgotado.",
+        "Preço ok, porém a variedade de fragrâncias importadas é pequena.",
+    ];
+
+    private static readonly string[] PerfumeryLowStarComments =
+    [
+        "Encomenda atrasou e ninguém avisou. Decepcionante.",
+        "Tester vazio e atendimento sem paciência para mostrar opções.",
+    ];
+
     private static readonly string[] OwnerResponsesToPraise =
     [
         "Obrigado pela avaliação! Esperamos você de volta em breve.",
@@ -1788,12 +1863,13 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
     private static Func<Guid, List<OpeningHour>> Open24Hours() =>
         lotId => Enum.GetValues<DayOfWeek>().Select(day => AllDay(lotId, day)).ToList();
 
-    // ----- Os 32 exemplos (nomes, números e vagas fictícios) -----
+    // ----- Os 36 exemplos (nomes, números e vagas fictícios) -----
     // Os 12 estacionamentos vêm primeiro, na mesma ordem de sempre: o
     // índice alimenta as sementes determinísticas de métricas/avaliações,
     // então lote antigo regenerado do zero gera o mesmo histórico. Os
     // quiosques (orla/bairros de praia), bares, pizzarias, cafés,
-    // estúdios de beleza e sorveterias entram depois, nessa ordem.
+    // estúdios de beleza, sorveterias, padarias e perfumarias entram
+    // depois, nessa ordem.
     // Descrição/etiquetas dos estacionamentos só nascem em seed
     // novo — lote antigo já existente não é alterado.
 
@@ -2097,5 +2173,23 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
             "Padaria de bairro no Boqueirão, com fermentação natural, salgados assados na hora e encomendas para festas.",
             1, LiveStatus.Moderate,
             ["fermentação natural", "salgados", "bolos"], 4.5),
+
+        // ----- Perfumarias -----
+        new(PlaceType.Perfumery,
+            "Perfumaria Essência da Orla Exemplo", "Av. Ana Costa, 540 - Gonzaga, Santos/SP", "Gonzaga",
+            -23.9662, -46.3318, 0m, 0m, null, null, 0, 0,
+            Commercial("09:00", "19:00", ("09:00", "17:00")),
+            Amenities.Samples | Amenities.GiftWrap | Amenities.CustomOrders | Amenities.Accessible | Amenities.Wifi | Amenities.Pix | Amenities.CreditCard,
+            "Perfumaria no Gonzaga com tester e amostras na loja, kits com embalagem para presente e encomendas de fragrâncias importadas.",
+            3, LiveStatus.Moderate,
+            ["perfumes", "kits presente", "amostras"], 4.8),
+        new(PlaceType.Perfumery,
+            "Perfumaria Jardim & Maré Exemplo", "Av. Pedro Lessa, 720 - Aparecida, Santos/SP", "Aparecida",
+            -23.9772, -46.3115, 0m, 0m, null, null, 0, 0,
+            Commercial("09:30", "18:30", ("09:30", "16:00")),
+            Amenities.Samples | Amenities.GiftWrap | Amenities.Accessible | Amenities.Pix | Amenities.CreditCard,
+            "Perfumaria de bairro na Aparecida: fragrâncias para o dia a dia, cuidados com o corpo e presentes prontos para levar.",
+            2, LiveStatus.Quiet,
+            ["perfumes", "presentes", "cuidados"], 4.5),
     ];
 }

@@ -56,8 +56,9 @@ public class MenuOrderAttemptLimiter(TimeProvider timeProvider)
 /// Comanda digital: pedido pelo cardápio com validação de presença no
 /// local, adicionais por item, estoque finito opcional, Pix MANUAL
 /// sem PSP e divisão da conta. Só tipos com comida (quiosque, bar,
-/// pizzaria, café e
-/// sorveteria); estacionamento e estúdio de beleza ficam fora — na
+/// pizzaria, café,
+/// sorveteria e padaria); estacionamento, estúdio de beleza e
+/// perfumaria ficam fora — na
 /// área do dono é 400 em português, no público é 404, como o cardápio.
 ///
 /// Plano: recurso Pro/Multi do dono (planFeatures.menuOrdering).
@@ -146,7 +147,7 @@ public class MenuOrderService(
     private static readonly TimeZoneInfo SaoPauloTimeZone =
         TimeZoneInfo.FindSystemTimeZoneById("America/Sao_Paulo");
 
-    /// <summary>Tipos que podem ter comanda digital (comida/bebida).</summary>
+    /// <summary>Tipos que podem ter comanda digital (comida/bebida; perfumaria fora).</summary>
     public static bool IsFoodType(PlaceType type) => type is
         PlaceType.BeachKiosk or PlaceType.Bar or PlaceType.Pizzeria
         or PlaceType.Cafe or PlaceType.IceCreamShop or PlaceType.Bakery;

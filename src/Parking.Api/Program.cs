@@ -191,8 +191,8 @@ builder.Services.AddSwaggerGen(options =>
         Title = "Maré API",
         Version = "v1",
         Description = "Backend do Maré: busca pública de estacionamentos, quiosques de praia, bares, " +
-                      "pizzarias, cafés, estúdios de beleza e sorveterias " +
-                      "(sem login, /public/parking-lots — filtre por type=parking|beachKiosk|bar|pizzeria|cafe|beautyStudio|iceCreamShop|bakery " +
+                      "pizzarias, cafés, estúdios de beleza, sorveterias, padarias e perfumarias " +
+                      "(sem login, /public/parking-lots — filtre por type=parking|beachKiosk|bar|pizzeria|cafe|beautyStudio|iceCreamShop|bakery|perfumery " +
                       "ou lista com OU, ex.: type=bar,pizzeria,cafe,iceCreamShop,bakery), área do dono " +
                       "com autenticação JWT e CRUD (/parking-lots) e conta opcional do visitante (/me: favoritos, " +
                       "cupons e avaliações sincronizados e central de alertas em /me/notifications; " +
@@ -268,6 +268,8 @@ if (seedRequested)
                       $"{result.IceCreamShopsAlreadyExisted} já existiam.");
     Console.WriteLine($"  Padarias: {result.BakeriesCreated} criadas, " +
                       $"{result.BakeriesAlreadyExisted} já existiam.");
+    Console.WriteLine($"  Perfumarias: {result.PerfumeriesCreated} criadas, " +
+                      $"{result.PerfumeriesAlreadyExisted} já existiam.");
     Console.WriteLine(result.ReviewsCreated > 0
         ? $"Avaliações de exemplo geradas: {result.ReviewsCreated} avaliações fictícias dos últimos 60 dias " +
           "(só nos locais que ainda não tinham nenhuma)."
@@ -297,7 +299,7 @@ if (seedRequested)
         : "Recompensa de fidelidade de exemplo: os locais de exemplo já tinham recompensa, nada foi criado de novo.");
     Console.WriteLine(result.ReservationsEnabledCount > 0
         ? $"Reservas de exemplo ligadas: {result.ReservationsEnabledCount} local(is) " +
-          "(2 primeiros de cada tipo de exemplo, capacidades 10/8/6/8/6/4/6; " +
+          "(2 primeiros de cada tipo reservável de exemplo, capacidades 10/8/6/8/6/4/6/6; perfumaria sem reserva; " +
           "só onde ainda estava desligado, sem reserva fictícia)."
         : "Reservas de exemplo: os locais de exemplo já estavam com reservas ligadas, nada foi alterado.");
     Console.WriteLine(result.StudioProfessionalsCreated > 0

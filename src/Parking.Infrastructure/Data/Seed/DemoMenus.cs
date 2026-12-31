@@ -1,17 +1,20 @@
 namespace Parking.Infrastructure.Data.Seed;
 
-/// <summary>Item fictício de cardápio do seed (preço 0 = "consultar").</summary>
+/// <summary>Item fictício de cardápio do seed (preço 0 = "consultar";
+/// StockQuantity finito só no catálogo da perfumaria — 0 = esgotado).</summary>
 internal record DemoMenuItem(string Name, string? Description, decimal Price,
     bool Featured = false, bool Available = true, bool Photo = false,
-    int DurationMinutes = 30);
+    int DurationMinutes = 30, int? StockQuantity = null);
 
 /// <summary>Categoria fictícia de cardápio do seed, com os itens na ordem.</summary>
 internal record DemoMenuCategory(string Name, DemoMenuItem[] Items);
 
 /// <summary>
 /// Cardápios fictícios completos dos 6 quiosques, 6 bares, 2 pizzarias,
-/// 2 cafés e 2 sorveterias de exemplo, mais as listas de serviços dos
-/// 2 estúdios de beleza (mesma estrutura de categorias/itens),
+/// 2 cafés, 2 sorveterias e 2 padarias de exemplo, mais as listas de
+/// serviços dos 2 estúdios de beleza e os catálogos de produtos das
+/// 2 perfumarias (mesma estrutura de categorias/itens; na perfumaria
+/// com estoque finito variado, um esgotado e um "consultar"),
 /// combinando com o perfil
 /// de cada um (descrição, etiquetas e faixa de preço do
 /// <see cref="DemoDataSeeder"/>). Nomes, descrições e
@@ -683,6 +686,51 @@ internal static class DemoMenus
                     new("Bolo de fubá com goiabada (fatia)", "Receita da casa, goiabada cascão.", 9.00m),
                     new("Bolo de aniversário (kg)", "Encomenda com 48 horas, vários recheios.", 80.00m),
                     new("Torta de limão (fatia)", "Base crocante e merengue maçaricado.", 13.00m, Available: false),
+                ]),
+            ],
+
+            // ----- Perfumarias (catálogo de produtos) -----
+
+            ["Perfumaria Essência da Orla Exemplo"] =
+            [
+                new("Perfumes",
+                [
+                    new("Perfume Brisa do Mar 100 ml", "Fragrância cítrica e fresca, notas de bergamota e sal marinho. Tester na loja.", 289.90m, Featured: true, Photo: true, StockQuantity: 14),
+                    new("Perfume Flor de Laranjeira 75 ml", "Floral leve para o dia a dia, fixação moderada.", 219.90m, Photo: true, StockQuantity: 9),
+                    new("Perfume Noite de Âmbar 100 ml", "Amadeirado intenso para a noite, notas de âmbar e baunilha.", 349.90m, Featured: true, StockQuantity: 0),
+                    new("Perfume importado sob encomenda", "Encomendamos a fragrância que você procura; prazo e preço na loja.", 0m),
+                ]),
+                new("Cuidados",
+                [
+                    new("Hidratante corporal 400 ml", "Hidratação intensa com manteiga de karité.", 79.90m, StockQuantity: 32),
+                    new("Óleo corporal perfumado 200 ml", "Pós-banho com a mesma fragrância da linha Brisa do Mar.", 64.90m, StockQuantity: 3),
+                    new("Sabonete líquido 250 ml", "Limpeza suave, pH neutro.", 39.90m),
+                ]),
+                new("Kits e presentes",
+                [
+                    new("Kit presente Brisa do Mar", "Perfume 50 ml + hidratante, com embalagem para presente inclusa.", 199.90m, Featured: true, Photo: true, StockQuantity: 7),
+                    new("Miniatura 15 ml para bolsa", "Versão de bolsa das fragrâncias da casa.", 59.90m, StockQuantity: 25),
+                ]),
+            ],
+
+            ["Perfumaria Jardim & Maré Exemplo"] =
+            [
+                new("Perfumes",
+                [
+                    new("Perfume Jardim de Jasmim 100 ml", "Floral branco delicado, notas de jasmim e pera. Amostra grátis na loja.", 249.90m, Featured: true, Photo: true, StockQuantity: 11),
+                    new("Perfume Madeira Serena 100 ml", "Amadeirado seco com toque de couro, unissex.", 299.90m, StockQuantity: 6),
+                    new("Colônia Água de Coco 200 ml", "Refrescante para depois da praia, reaplicação ao longo do dia.", 89.90m, StockQuantity: 0),
+                    new("Edição limitada da estação", "Lançamento em quantidade pequena; preço e disponibilidade na loja.", 0m),
+                ]),
+                new("Banho e corpo",
+                [
+                    new("Creme para as mãos 75 g", "Absorção rápida, fragrância de jasmim.", 44.90m, StockQuantity: 40),
+                    new("Esfoliante corporal 300 g", "Açúcar e óleo de amêndoas.", 69.90m, StockQuantity: 2),
+                ]),
+                new("Presentes",
+                [
+                    new("Caixa presente Jardim", "Colônia 50 ml + creme para as mãos, embalagem para presente inclusa.", 159.90m, Featured: true, Photo: true, StockQuantity: 8),
+                    new("Vela aromática 180 g", "Cera vegetal, fragrância de jasmim e baunilha.", 74.90m),
                 ]),
             ],
 

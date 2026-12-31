@@ -11,7 +11,7 @@ public class ParkingLotConfiguration : IEntityTypeConfiguration<ParkingLot>
 {
     // Tipo e movimento são gravados como texto com os mesmos códigos da
     // API ("parking"/"beachKiosk"/"bar"/"pizzeria"/"cafe"/"beautyStudio"/
-    // "iceCreamShop"/"bakery",
+    // "iceCreamShop"/"bakery"/"perfumery",
     // "unknown"/"quiet"/...): o banco
     // fica legível numa consulta manual e o default da coluna já nasce no
     // formato certo para os registros antigos. Valor desconhecido no
@@ -23,7 +23,8 @@ public class ParkingLotConfiguration : IEntityTypeConfiguration<ParkingLot>
             : type == PlaceType.Cafe ? "cafe"
             : type == PlaceType.BeautyStudio ? "beautyStudio"
             : type == PlaceType.IceCreamShop ? "iceCreamShop"
-                : type == PlaceType.Bakery ? "bakery"
+            : type == PlaceType.Bakery ? "bakery"
+            : type == PlaceType.Perfumery ? "perfumery"
             : "parking",
         code => code == "beachKiosk" ? PlaceType.BeachKiosk
             : code == "bar" ? PlaceType.Bar
@@ -31,7 +32,8 @@ public class ParkingLotConfiguration : IEntityTypeConfiguration<ParkingLot>
             : code == "cafe" ? PlaceType.Cafe
             : code == "beautyStudio" ? PlaceType.BeautyStudio
             : code == "iceCreamShop" ? PlaceType.IceCreamShop
-                : code == "bakery" ? PlaceType.Bakery
+            : code == "bakery" ? PlaceType.Bakery
+            : code == "perfumery" ? PlaceType.Perfumery
             : PlaceType.Parking);
 
     private static readonly ValueConverter<PlaceApprovalStatus, string> ApprovalStatusConverter = new(

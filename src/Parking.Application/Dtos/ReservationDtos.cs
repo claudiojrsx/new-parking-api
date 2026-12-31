@@ -78,7 +78,7 @@ public record ReservationResponse(
     Guid Id,
     Guid PlaceId,
     string PlaceName,
-    /// <summary>Tipo do local: "parking", "beachKiosk", "bar", "pizzeria", "cafe", "beautyStudio", "iceCreamShop" ou "bakery".</summary>
+    /// <summary>Tipo do local: "parking", "beachKiosk", "bar", "pizzeria", "cafe", "beautyStudio", "iceCreamShop", "bakery" ou "perfumery".</summary>
     string PlaceType,
     DateTime StartsAtUtc,
     DateTime EndsAtUtc,

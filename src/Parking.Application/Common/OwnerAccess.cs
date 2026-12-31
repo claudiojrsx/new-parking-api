@@ -47,7 +47,7 @@ public static class OwnerAccess
                 AsUtc(user.OwnerRequestedAtUtc),
                 AsUtc(user.OwnerReviewedAtUtc));
 
-    /// <summary>Código da API do tipo de local ("parking", "beachKiosk", "bar", "pizzeria", "cafe", "beautyStudio", "iceCreamShop", "bakery").</summary>
+    /// <summary>Código da API do tipo de local ("parking", "beachKiosk", "bar", "pizzeria", "cafe", "beautyStudio", "iceCreamShop", "bakery", "perfumery").</summary>
     public static string PlaceTypeCode(PlaceType type) => type switch
     {
         PlaceType.BeachKiosk => "beachKiosk",
@@ -57,6 +57,7 @@ public static class OwnerAccess
         PlaceType.BeautyStudio => "beautyStudio",
         PlaceType.IceCreamShop => "iceCreamShop",
         PlaceType.Bakery => "bakery",
+        PlaceType.Perfumery => "perfumery",
         _ => "parking",
     };
 
@@ -108,7 +109,7 @@ public static class OwnerAccess
                 "Informe o tipo do estabelecimento: \"parking\" (estacionamento), " +
                 "\"beachKiosk\" (quiosque de praia), \"bar\", \"pizzeria\" " +
                 "(pizzaria), \"cafe\" (café), \"beautyStudio\" (estúdio de beleza) " +
-                "\"iceCreamShop\" (sorveteria) ou \"bakery\" (padaria).");
+                "\"iceCreamShop\" (sorveteria), \"bakery\" (padaria) ou \"perfumery\" (perfumaria).");
         return placeType.Trim().ToLowerInvariant() switch
         {
             "parking" => PlaceType.Parking,
@@ -119,12 +120,13 @@ public static class OwnerAccess
             "beautystudio" => PlaceType.BeautyStudio,
             "icecreamshop" => PlaceType.IceCreamShop,
             "bakery" => PlaceType.Bakery,
+            "perfumery" => PlaceType.Perfumery,
             _ => throw new ValidationException(
                 $"Tipo de estabelecimento inválido: \"{placeType.Trim()}\". " +
                 "Valores válidos: \"parking\" (estacionamento), \"beachKiosk\" " +
                 "(quiosque de praia), \"bar\", \"pizzeria\" (pizzaria), " +
                 "\"cafe\" (café), \"beautyStudio\" (estúdio de beleza) " +
-                "\"iceCreamShop\" (sorveteria) ou \"bakery\" (padaria)."),
+                "\"iceCreamShop\" (sorveteria), \"bakery\" (padaria) ou \"perfumery\" (perfumaria)."),
         };
     }
 

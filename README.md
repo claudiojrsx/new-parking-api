@@ -4,14 +4,14 @@
 
 Backend do **Maré**, plataforma de descoberta e gestão de **locais** para
 várias cidades — **estacionamentos, quiosques de praia, bares, pizzarias,
-cafés, estúdios de beleza, sorveterias e padarias** (campo
+cafés, estúdios de beleza, sorveterias, padarias e perfumarias** (campo
 `type`): **busca pública com mapa** (sem login) e **área do dono** com
 autenticação JWT, CRUD dos locais, preços/vagas (estacionamento) ou faixa de
 preço/movimento ao vivo (demais tipos), **galeria de fotos** (até 8, a
 primeira é a capa), **horário de funcionamento estruturado** com cálculo de
 **"aberto agora"** (que alimenta a página pública compartilhável do front),
 **comodidades** com filtro/ordenação na busca, **cardápio** (no estúdio de
-beleza, lista de serviços; categorias e itens ordenados, com foto e destaque), **câmeras dos
+beleza, lista de serviços; na perfumaria, catálogo de produtos com estoque; categorias e itens ordenados, com foto e destaque), **câmeras dos
 locais** (HLS/snapshot público ou privado, qualquer tipo), **agenda de
 eventos e happy hour** (únicos ou semanais, janela pública de 14 dias e
 filtro "acontecendo hoje"), **métricas do
@@ -911,9 +911,9 @@ Storage__S3__Region=auto                            # no R2 é sempre "auto" (pa
 ## Seed de locais de exemplo
 
 Para ver busca, mapa, galeria e "aberto agora" com volume, há um seed de
-demonstração com **34 locais fictícios — 12 estacionamentos, 6 quiosques de
+demonstração com **36 locais fictícios — 12 estacionamentos, 6 quiosques de
 praia, 6 bares, 2 pizzarias, 2 cafés, 2 estúdios de beleza,
-2 sorveterias e 2 padarias** (nomes
+2 sorveterias, 2 padarias e 2 perfumarias** (nomes
 inventados, sem marcas reais; os endereços de
 exemplo ficam em bairros de Santos — Gonzaga, Boqueirão, Centro, Vila
 Mathias, Encruzilhada, Ponta da Praia, Aparecida, Embaré, José Menino e
@@ -952,8 +952,8 @@ dos últimos 30 dias (funil coerente, incluindo aberturas de cardápio
 `menuView` nos locais com cardápio/serviços e `cameraView` onde há câmera
 pública; fins de semana mais fortes na praia, nos quiosques, bares e
 pizzarias e sorveterias), os **cardápios fictícios** dos 6 quiosques,
-6 bares, 2 pizzarias, 2 cafés, 2 sorveterias e 2 padarias e as **listas de
-serviços** dos 2 estúdios
+6 bares, 2 pizzarias, 2 cafés, 2 sorveterias e 2 padarias, as **listas de
+serviços** dos 2 estúdios e os **catálogos** das 2 perfumarias (estoque finito variado, um esgotado e um "consultar" em cada)
 (categorias típicas do perfil de cada um, 9–17 itens por local com
 nomes, descrições e preços plausíveis, 2–3 destaques, um esgotado em
 alguns, preço "consultar" onde faz sentido e fotos abstratas no tema
@@ -3601,3 +3601,31 @@ local; padarias reais entram depois da publicação).
   reservas e pedidos acompanham o local. Auditoria no log do
   servidor e aviso `placeTransferred` ao novo dono (central +
   SignalR + push). Sem migration e sem variável nova.
+
+
+## Tipo perfumaria (31/12/2026)
+
+**Tipo perfumaria** (`"perfumery"`, `PlaceType.Perfumery = 8`), nono tipo,
+comportamento de não-estacionamento (faixa de preço, movimento, tags,
+descrição). Catálogo de produtos reusando o cardápio
+(`MenuCategory`/`MenuItem`, foto/preço — 0 = "consultar" — e estoque
+`stockQuantity`: 0 = esgotado automático no público; o dono gere a
+quantidade pelo CRUD de itens existente, plano Essencial como o
+cardápio). **Sem comanda** (`MenuOrderService.IsFoodType` não inclui:
+settings do dono 400, estado público 404) e **sem reserva** (ligar nas
+settings e pedir reserva são 400 em português; desligar legado é
+tolerado). Cupom/pontos/eventos/métricas/favoritos/avaliações/Noite
+completa genéricos como os demais não-estacionamentos. Comodidades:
+`samples` (amostras/tester, bit 26) e `giftWrap` (embalagem para
+presente, bit 27) novas + `customOrders`, `accessible`, `wifi`, `pix`,
+`creditCard` — sem `delivery`. **Sem migration**: tipo é texto na
+coluna (`has-pending-model-changes` limpo nos dois providers). Seed
+ganha **2 perfumarias fictícias** com catálogo (estoque variado, um
+esgotado e um "consultar" em cada), horários, avaliações próprias,
+cupom e eventos; sem reserva ligada nelas. Testado localmente: build
+Release 0 erros e HTTP com Postgres real descartável (criar
+perfumaria, comodidade inválida 400, busca `type=perfumery` e em lista,
+catálogo com estoque 0 esgotado público e reposição pelo dono, comanda
+recusada, reserva recusada nas settings e no pedido, cadastro de dono
+pedindo `perfumery`, seed idempotente). **Não testado**: SQL Server
+real, produção/Render/Neon e o front.

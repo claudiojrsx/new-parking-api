@@ -11,7 +11,7 @@ namespace Parking.Domain.Entities;
 /// <see cref="PlaceType.Bar"/>, <see cref="PlaceType.Pizzeria"/>,
 /// <see cref="PlaceType.Cafe"/>, <see cref="PlaceType.IceCreamShop"/> e
 /// <see cref="PlaceType.Bakery"/>);
-/// estacionamento e estúdio de beleza ficam fora (regra da Application).
+/// estacionamento, estúdio de beleza e perfumaria ficam fora (regra da Application).
 /// É recurso Pro/Multi do dono (planFeatures.menuOrdering).
 ///
 /// Peças:

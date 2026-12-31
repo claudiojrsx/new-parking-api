@@ -32,6 +32,7 @@ public class UserConfiguration : IEntityTypeConfiguration<User>
                 : type == PlaceType.BeautyStudio ? "beautyStudio"
                 : type == PlaceType.IceCreamShop ? "iceCreamShop"
                 : type == PlaceType.Bakery ? "bakery"
+                : type == PlaceType.Perfumery ? "perfumery"
                 : type == PlaceType.Parking ? "parking"
                 : null,
             code => code == "beachKiosk" ? PlaceType.BeachKiosk
@@ -41,6 +42,7 @@ public class UserConfiguration : IEntityTypeConfiguration<User>
                 : code == "beautyStudio" ? PlaceType.BeautyStudio
                 : code == "iceCreamShop" ? PlaceType.IceCreamShop
                 : code == "bakery" ? PlaceType.Bakery
+                : code == "perfumery" ? PlaceType.Perfumery
                 : code == "parking" ? PlaceType.Parking
                 : null);
 

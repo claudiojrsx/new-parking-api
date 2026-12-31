@@ -973,6 +973,7 @@ public class NotificationService(
         PlaceType.BeautyStudio => "estúdio de beleza",
         PlaceType.IceCreamShop => "sorveteria",
         PlaceType.Bakery => "padaria",
+        PlaceType.Perfumery => "perfumaria",
         _ => "estacionamento",
     };
 

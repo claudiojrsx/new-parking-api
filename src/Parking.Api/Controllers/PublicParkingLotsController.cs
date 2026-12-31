@@ -8,7 +8,8 @@ namespace Parking.Api.Controllers;
 
 /// <summary>
 /// Busca pública de locais (sem login): estacionamentos, quiosques de
-/// praia, bares, pizzarias, cafés, estúdios de beleza e sorveterias. Só
+/// praia, bares, pizzarias, cafés, estúdios de beleza, sorveterias,
+/// padarias e perfumarias. Só
 /// ativos, sem
 /// dados do dono. A rota mantém o nome histórico /public/parking-lots
 /// para todos os tipos.
@@ -107,7 +108,7 @@ public class PublicParkingLotsController(
     /// <summary>
     /// Lista locais ativos de todos os tipos. Todos os parâmetros são
     /// opcionais: type (parking, beachKiosk, bar, pizzeria, cafe,
-    /// beautyStudio, iceCreamShop ou bakery; omitido, vazio ou all = todos; ou
+    /// beautyStudio, iceCreamShop, bakery ou perfumery; omitido, vazio ou all = todos; ou
     /// lista separada por vírgula com lógica OU entre tipos, ex.:
     /// type=bar,pizzeria,cafe,iceCreamShop,bakery — item inválido/vazio é 400,
     /// duplicados são deduplicados), search (nome/endereço/bairro/descrição/
@@ -121,7 +122,8 @@ public class PublicParkingLotsController(
     /// motorcycles, evCharging, accessible, pix, creditCard, beachService,
     /// showers, wifi, liveMusic, outdoorArea, petFriendly, kidsArea,
     /// tvSports, delivery, allYouCanEat, woodFiredOven, remoteWork,
-    /// onlineBooking, onSiteParking, selfService, acai — lógica E:
+    /// onlineBooking, onSiteParking, selfService, acai, breakfast,
+    /// customOrders, samples, giftWrap — lógica E:
     /// precisa ter todas as
     /// pedidas), sort (distance,
     /// priceAsc, priceDesc, name ou rating = melhor avaliados, sem
@@ -133,8 +135,8 @@ public class PublicParkingLotsController(
     /// hora no estacionamento e
     /// faixa priceLevel nos demais tipos, sem faixa por último — na busca
     /// de todos os tipos agrupa estacionamentos, quiosques, bares,
-    /// pizzarias, cafés, estúdios de beleza e sorveterias nessa
-    /// ordem e ordena pelo preço dentro do grupo; omitido mantém o
+    /// pizzarias, cafés, estúdios de beleza, sorveterias, padarias e
+    /// perfumarias nessa ordem e ordena pelo preço dentro do grupo; omitido mantém o
     /// padrão: distância com coordenadas, nome sem) e minRating (média
     /// mínima das avaliações visíveis, de 1 a 5; sem avaliação fica fora).
     /// type, código de comodidade, sort ou minRating inválido retorna 400.
@@ -194,7 +196,7 @@ public class PublicParkingLotsController(
 
     /// <summary>
     /// Cardápio público (sem login; no estúdio de beleza, a lista de
-    /// serviços): categorias e itens
+    /// serviços; na perfumaria, o catálogo de produtos): categorias e itens
     /// ordenados por sortOrder, price 0 = "consultar", isAvailable false
     /// = esgotado. Local inexistente, inativo ou estacionamento (não tem
     /// cardápio): 404. Local sem cardápio montado devolve
@@ -230,7 +232,7 @@ public class PublicParkingLotsController(
 
     /// <summary>
     /// "Noite completa" do destino (bar, quiosque, pizzaria, café,
-    /// estúdio de beleza ou sorveteria; sem login): o destino e os
+    /// estúdio de beleza, sorveteria, padaria ou perfumaria; sem login): o destino e os
     /// estacionamentos ativos/aprovados perto dele, ranqueados para a
     /// noite (aberto agora conhecido e com vaga conhecida primeiro,
     /// distância pesando forte, cupom pegável/reserva como empurrão —

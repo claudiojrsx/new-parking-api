@@ -2,7 +2,7 @@ namespace Parking.Application.Dtos;
 
 /// <summary>
 /// "Noite completa" de um destino (bar, quiosque, pizzaria, café,
-/// estúdio de beleza ou sorveteria)
+/// estúdio de beleza, sorveteria, padaria ou perfumaria)
 /// (GET /public/parking-lots/{id}/night-plan, sem login): o destino e os
 /// estacionamentos perto dele, ranqueados para a noite (aberto agora e
 /// com vaga conhecida primeiro, distância pesando forte, cupom/reserva

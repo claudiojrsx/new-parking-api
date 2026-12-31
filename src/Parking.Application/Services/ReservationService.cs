@@ -10,6 +10,7 @@ namespace Parking.Application.Services;
 /// <summary>
 /// Reserva de mesa e vaga: o visitante logado pede um horário num local
 /// com reservas ligadas, o dono confirma ou recusa, e os dois
+/// (perfumaria não tem reserva: settings ligando e pedido são 400).
 /// acompanham/cancelam pelas suas áreas. Sem pagamento, sinal ou multa
 /// nesta versão — é um pedido organizado com confirmação do dono.
 ///
@@ -112,6 +113,13 @@ public class ReservationService(
                 "Este estúdio trabalha com agenda por serviço: escolha " +
                 "um ou mais serviços e um horário da grade para agendar.");
 
+        // Perfumaria não tem reserva (nem mesa, nem horário): recusa
+        // explícita antes de plano/capacidade, mesmo se um dia as
+        // reservas tiverem sido ligadas nela por engano.
+        if (lot.Type == PlaceType.Perfumery)
+            throw new ValidationException(
+                "Perfumaria não aceita reservas pela Maré. " +
+                "Veja o catálogo e fale com a loja pelo telefone ou WhatsApp.");
         var fields = ParseCreateRequest(request, now);
         // Trava de plano do pedido NOVO: exige dono Plus ou acima,
         // mesmo que o local já tivesse reservas ligadas antes do
@@ -501,6 +509,13 @@ public class ReservationService(
                 $"{ParkingLot.MaxReservationCapacity}.");
         var lot = await GetOwnedLotAsync(ownerId, placeId, cancellationToken);
 
+        // Perfumaria não tem reserva: ligar/configurar é 400 (desligar
+        // o que já está desligado continua tolerado, para cliente que
+        // sempre manda o campo — e para desligar um legado ligado).
+        if (lot.Type == PlaceType.Perfumery && request.Enabled.Value)
+            throw new ValidationException(
+                "Perfumaria não aceita reservas pela Maré: não há mesa " +
+                "nem horário para reservar numa perfumaria.");
         // Agenda do estúdio: campo omitido preserva. Não-estúdio com
         // campo de agenda é 400 (desligar o que já está desligado é
         // no-op tolerado, para cliente que sempre manda o campo).

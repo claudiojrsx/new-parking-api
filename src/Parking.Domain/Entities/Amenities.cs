@@ -10,8 +10,9 @@ namespace Parking.Domain.Entities;
 /// As 8 primeiras flags são as históricas do estacionamento (bits 0–7,
 /// intocados para não invalidar dados já gravados); as 8 seguintes (bits
 /// 8–15) são as de quiosque/bar, as 6 seguintes (bits 16–21) as de
-/// pizzaria/café/estúdio de beleza e as 2 últimas (bits 22–23) as de
-/// sorveteria — bits novos só no fim, nunca
+/// pizzaria/café/estúdio de beleza, as 2 seguintes (bits 22–23) as de
+/// sorveteria, as 2 seguintes (bits 24–25) as de padaria e as 2 últimas
+/// (bits 26–27) as de perfumaria — bits novos só no fim, nunca
 /// renumerando os existentes. Quais flags valem para cada
 /// <see cref="PlaceType"/> é regra da Application (código incompatível com
 /// o tipo retorna 400 nomeando o código).
@@ -59,6 +60,11 @@ public enum Amenities
     // Padaria.
     /// <summary>Café da manhã servido no local (padaria).</summary>
     Breakfast = 1 << 24,
-    /// <summary>Encomendas de bolos/pães para festas (padaria).</summary>
+    /// <summary>Encomendas (padaria: bolos/pães para festas; perfumaria: produto sob encomenda).</summary>
     CustomOrders = 1 << 25,
+    // Perfumaria.
+    /// <summary>Amostras/tester para experimentar na loja (perfumaria).</summary>
+    Samples = 1 << 26,
+    /// <summary>Embalagem para presente (perfumaria).</summary>
+    GiftWrap = 1 << 27,
 }

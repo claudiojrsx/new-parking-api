@@ -9,7 +9,7 @@ namespace Parking.Api.Controllers;
 
 /// <summary>
 /// Comanda digital do local do dono autenticado (quiosque, bar,
-/// pizzaria, café e sorveteria): configuração (ligar/desligar, modo de
+/// pizzaria, café, sorveteria e padaria; perfumaria fora): configuração (ligar/desligar, modo de
 /// validação, código curto), mesas com QR e a fila de pedidos
 /// (aceitar/pronto/entregue/recusar/cancelar). Recurso Pro/Multi:
 /// ligar/configurar/aceitar exige Pro (403 nomeando o Pro); desligar,
