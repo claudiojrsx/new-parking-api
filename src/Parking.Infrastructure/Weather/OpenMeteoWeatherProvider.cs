@@ -59,19 +59,19 @@ public class OpenMeteoWeatherProvider(HttpClient httpClient, WeatherOptions opti
     private static readonly ConcurrentDictionary<string, CacheEntry> Cache = new();
 
     public async Task<PublicWeatherResponse?> GetCurrentAsync(double latitude,
-        double longitude, CancellationToken cancellationToken = default)
+        double longitude, bool includeMarine, CancellationToken cancellationToken = default)
     {
         var gridLatitude = RoundToGrid(latitude);
         var gridLongitude = RoundToGrid(longitude);
         var key = string.Create(CultureInfo.InvariantCulture,
-            $"{gridLatitude:F2},{gridLongitude:F2}");
+            $"{gridLatitude:F2},{gridLongitude:F2}") + (includeMarine ? ",marine" : "");
 
         while (true)
         {
             var entry = Cache.GetOrAdd(key, _ => new CacheEntry(
                 DateTimeOffset.UtcNow + CacheTtl,
                 new Lazy<Task<PublicWeatherResponse?>>(
-                    () => FetchAsync(gridLatitude, gridLongitude),
+                    () => FetchAsync(gridLatitude, gridLongitude, includeMarine),
                     LazyThreadSafetyMode.ExecutionAndPublication)));
 
             if (entry.ExpiresAtUtc <= DateTimeOffset.UtcNow)
@@ -95,42 +95,53 @@ public class OpenMeteoWeatherProvider(HttpClient httpClient, WeatherOptions opti
     }
 
     private async Task<PublicWeatherResponse?> FetchAsync(double gridLatitude,
-        double gridLongitude)
+        double gridLongitude, bool includeMarine)
     {
         var forecastTask = FetchForecastAsync(gridLatitude, gridLongitude);
-        var marineTask = FetchMarineAsync(gridLatitude, gridLongitude);
+        var marineTask = includeMarine
+            ? FetchMarineAsync(gridLatitude, gridLongitude)
+            : Task.FromResult<(MarineConditionsResponse?, DateTime?)>((null, null));
         await Task.WhenAll(forecastTask, marineTask);
 
-        var (weather, weatherObservedAtUtc) = forecastTask.Result;
+        var (weather, weatherObservedAtUtc, dailyForecast) = forecastTask.Result;
         var (marine, marineObservedAtUtc) = marineTask.Result;
-        if (weather is null && marine is null)
+        if (weather is null && marine is null && dailyForecast.Count == 0)
             return null;
 
         return new PublicWeatherResponse(
             weatherObservedAtUtc ?? marineObservedAtUtc ?? DateTime.UtcNow,
-            weather, marine, "Open-Meteo");
+            weather, marine, "Open-Meteo", dailyForecast);
     }
 
-    private async Task<(WeatherConditionsResponse? Section, DateTime? ObservedAtUtc)>
+    private async Task<(WeatherConditionsResponse? Section, DateTime? ObservedAtUtc,
+        IReadOnlyList<DailyWeatherForecastResponse> DailyForecast)>
         FetchForecastAsync(double gridLatitude, double gridLongitude)
     {
-        var current = await FetchCurrentAsync("Forecast", options.ForecastBaseUrl,
+        // current + daily (hoje + 2 dias) na MESMA chamada; fuso local
+        // para o "hoje" da previsão bater com o dia em Brasília.
+        var root = await FetchJsonAsync("Forecast", options.ForecastBaseUrl,
             WeatherOptions.DefaultForecastBaseUrl, "/v1/forecast",
-            "temperature_2m,apparent_temperature,relative_humidity_2m,weather_code," +
-            "is_day,wind_speed_10m,wind_direction_10m,wind_gusts_10m",
+            "current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code," +
+            "is_day,wind_speed_10m,wind_direction_10m,wind_gusts_10m" +
+            "&daily=weather_code,temperature_2m_max,temperature_2m_min," +
+            "precipitation_probability_max,wind_speed_10m_max" +
+            "&forecast_days=3&timezone=America%2FSao_Paulo",
             gridLatitude, gridLongitude);
-        if (current is null)
-            return (null, null);
+        if (root is null
+            || !root.Value.TryGetProperty("current", out var current)
+            || current.ValueKind != JsonValueKind.Object)
+            return (null, null, []);
+        var dailyForecast = ParseDailyForecast(root.Value);
 
         var section = new WeatherConditionsResponse(
-            GetDouble(current.Value, "temperature_2m"),
-            GetDouble(current.Value, "apparent_temperature"),
-            GetInt(current.Value, "relative_humidity_2m"),
-            GetInt(current.Value, "weather_code"),
-            GetIsDay(current.Value),
-            GetDouble(current.Value, "wind_speed_10m"),
-            GetInt(current.Value, "wind_direction_10m"),
-            GetDouble(current.Value, "wind_gusts_10m"));
+            GetDouble(current, "temperature_2m"),
+            GetDouble(current, "apparent_temperature"),
+            GetInt(current, "relative_humidity_2m"),
+            GetInt(current, "weather_code"),
+            GetIsDay(current),
+            GetDouble(current, "wind_speed_10m"),
+            GetInt(current, "wind_direction_10m"),
+            GetDouble(current, "wind_gusts_10m"));
 
         // 200 sem nenhum campo não é dado: seção null (como a Marine
         // longe do mar), sem tratar como erro da outra fonte.
@@ -143,25 +154,71 @@ public class OpenMeteoWeatherProvider(HttpClient httpClient, WeatherOptions opti
             || section.WindDirectionDegrees is not null
             || section.WindGustsKmh is not null;
         return hasData
-            ? (section, GetObservedAtUtc(current.Value))
-            : (null, null);
+            ? (section, GetObservedAtUtc(current, localTime: true), dailyForecast)
+            : (null, null, dailyForecast);
     }
+
+    private static IReadOnlyList<DailyWeatherForecastResponse> ParseDailyForecast(
+        JsonElement root)
+    {
+        if (!root.TryGetProperty("daily", out var daily)
+            || daily.ValueKind != JsonValueKind.Object
+            || !daily.TryGetProperty("time", out var times)
+            || times.ValueKind != JsonValueKind.Array)
+            return [];
+
+        var days = new List<DailyWeatherForecastResponse>();
+        for (var i = 0; i < times.GetArrayLength() && days.Count < 3; i++)
+        {
+            if (times[i].ValueKind != JsonValueKind.String
+                || string.IsNullOrWhiteSpace(times[i].GetString()))
+                continue;
+            var day = new DailyWeatherForecastResponse(
+                times[i].GetString()!,
+                GetDailyInt(daily, "weather_code", i),
+                GetDailyDouble(daily, "temperature_2m_min", i),
+                GetDailyDouble(daily, "temperature_2m_max", i),
+                GetDailyInt(daily, "precipitation_probability_max", i),
+                GetDailyDouble(daily, "wind_speed_10m_max", i));
+            if (day.WeatherCode is not null || day.TemperatureMinC is not null
+                || day.TemperatureMaxC is not null)
+                days.Add(day);
+        }
+        return days;
+    }
+
+    private static double? GetDailyDouble(JsonElement daily, string property, int index) =>
+        daily.TryGetProperty(property, out var values)
+        && values.ValueKind == JsonValueKind.Array
+        && index < values.GetArrayLength()
+        && values[index].ValueKind == JsonValueKind.Number
+        && values[index].TryGetDouble(out var number)
+            ? number
+            : null;
+
+    private static int? GetDailyInt(JsonElement daily, string property, int index) =>
+        GetDailyDouble(daily, property, index) is { } number
+            ? (int)Math.Round(number, MidpointRounding.AwayFromZero)
+            : null;
 
     private async Task<(MarineConditionsResponse? Section, DateTime? ObservedAtUtc)>
         FetchMarineAsync(double gridLatitude, double gridLongitude)
     {
-        var current = await FetchCurrentAsync("Marine", options.MarineBaseUrl,
+        var root = await FetchJsonAsync("Marine", options.MarineBaseUrl,
             WeatherOptions.DefaultMarineBaseUrl, "/v1/marine",
-            "wave_height,wave_period,wave_direction,sea_surface_temperature",
+            "current=wave_height,wave_period,wave_direction,sea_surface_temperature" +
+            "&timezone=UTC",
             gridLatitude, gridLongitude);
-        if (current is null)
+        if (root is null
+            || !root.Value.TryGetProperty("current", out var current)
+            || current.ValueKind != JsonValueKind.Object)
             return (null, null);
 
         var section = new MarineConditionsResponse(
-            GetDouble(current.Value, "wave_height"),
-            GetDouble(current.Value, "wave_period"),
-            GetInt(current.Value, "wave_direction"),
-            GetDouble(current.Value, "sea_surface_temperature"));
+            GetDouble(current, "wave_height"),
+            GetDouble(current, "wave_period"),
+            GetInt(current, "wave_direction"),
+            GetDouble(current, "sea_surface_temperature"));
 
         // Coordenada em terra/sem célula oceânica: a fonte devolve os
         // campos null e a seção inteira vem null, sem erro.
@@ -170,7 +227,7 @@ public class OpenMeteoWeatherProvider(HttpClient httpClient, WeatherOptions opti
             || section.WaveDirectionDegrees is not null
             || section.SeaSurfaceTemperatureC is not null;
         return hasData
-            ? (section, GetObservedAtUtc(current.Value))
+            ? (section, GetObservedAtUtc(current, localTime: false))
             : (null, null);
     }
 
@@ -180,9 +237,9 @@ public class OpenMeteoWeatherProvider(HttpClient httpClient, WeatherOptions opti
     /// timeout, HTTP de erro, base URL inválida ou JSON fora do formato
     /// documentado. Nunca lança: falha de uma fonte não derruba a outra.
     /// </summary>
-    private async Task<JsonElement?> FetchCurrentAsync(string sourceName,
+    private async Task<JsonElement?> FetchJsonAsync(string sourceName,
         string? configuredBaseUrl, string defaultBaseUrl, string path,
-        string currentVariables, double gridLatitude, double gridLongitude)
+        string query, double gridLatitude, double gridLongitude)
     {
         var baseUrl = NormalizeBaseUrl(configuredBaseUrl, defaultBaseUrl);
         if (baseUrl is null)
@@ -195,7 +252,7 @@ public class OpenMeteoWeatherProvider(HttpClient httpClient, WeatherOptions opti
 
         var url = string.Create(CultureInfo.InvariantCulture,
             $"{baseUrl}{path}?latitude={gridLatitude:F2}&longitude={gridLongitude:F2}" +
-            $"&current={currentVariables}&timezone=UTC");
+            $"&{query}");
 
         try
         {
@@ -219,17 +276,15 @@ public class OpenMeteoWeatherProvider(HttpClient httpClient, WeatherOptions opti
             }
 
             using var document = JsonDocument.Parse(body);
-            if (document.RootElement.ValueKind != JsonValueKind.Object
-                || !document.RootElement.TryGetProperty("current", out var current)
-                || current.ValueKind != JsonValueKind.Object)
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
             {
                 logger.LogWarning(
-                    "Clima/mar: resposta da fonte {Source} sem objeto current; " +
+                    "Clima/mar: resposta da fonte {Source} fora do formato; " +
                     "seção indisponível.", sourceName);
                 return null;
             }
 
-            return current.Clone();
+            return document.RootElement.Clone();
         }
         catch (Exception exception)
         {
@@ -301,14 +356,20 @@ public class OpenMeteoWeatherProvider(HttpClient httpClient, WeatherOptions opti
         };
     }
 
-    // current.time vem em UTC (timezone=UTC pedido na URL), sem offset
-    // e sem segundos ("2026-12-28T14:30").
-    private static DateTime? GetObservedAtUtc(JsonElement current) =>
-        current.TryGetProperty("time", out var value)
-        && value.ValueKind == JsonValueKind.String
-        && DateTime.TryParse(value.GetString(), CultureInfo.InvariantCulture,
-            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
-            out var observedAtUtc)
-            ? DateTime.SpecifyKind(observedAtUtc, DateTimeKind.Utc)
-            : null;
+    // current.time sem offset e sem segundos ("2026-12-28T14:30"):
+    // Marine em UTC; Forecast em America/Sao_Paulo (fuso da previsão
+    // diária), convertido para UTC aqui.
+    private static DateTime? GetObservedAtUtc(JsonElement current, bool localTime)
+    {
+        if (!current.TryGetProperty("time", out var value)
+            || value.ValueKind != JsonValueKind.String
+            || !DateTime.TryParse(value.GetString(), CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out var parsed))
+            return null;
+        if (!localTime)
+            return DateTime.SpecifyKind(parsed, DateTimeKind.Utc);
+        var zone = TimeZoneInfo.FindSystemTimeZoneById("America/Sao_Paulo");
+        return TimeZoneInfo.ConvertTimeToUtc(
+            DateTime.SpecifyKind(parsed, DateTimeKind.Unspecified), zone);
+    }
 }

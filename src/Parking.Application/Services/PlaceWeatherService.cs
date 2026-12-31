@@ -28,11 +28,13 @@ public class PlaceWeatherService(IParkingLotRepository parkingLots,
         // GetActiveByIdAsync já recorta ativo + aprovado (o mesmo recorte
         // do detalhe/cardápio/agenda públicos).
         var lot = await parkingLots.GetActiveByIdAsync(parkingLotId, cancellationToken);
-        if (lot is null || lot.Type != PlaceType.BeachKiosk)
+        if (lot is null)
             throw new NotFoundException("Local não encontrado.");
 
+        // Previsão para todos os tipos; condição do mar só no quiosque.
         return await weatherProvider.GetCurrentAsync(
-                lot.Latitude, lot.Longitude, cancellationToken)
+                lot.Latitude, lot.Longitude,
+                includeMarine: lot.Type == PlaceType.BeachKiosk, cancellationToken)
             ?? throw new ServiceUnavailableException(
                 "Clima e mar indisponíveis no momento.");
     }

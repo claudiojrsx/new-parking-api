@@ -16,7 +16,22 @@ public record PublicWeatherResponse(
     DateTime ObservedAtUtc,
     WeatherConditionsResponse? Weather,
     MarineConditionsResponse? Marine,
-    string Source);
+    string Source,
+    IReadOnlyList<DailyWeatherForecastResponse> DailyForecast);
+
+/// <summary>
+/// Previsão de um dia (Open-Meteo Forecast, variáveis daily, fuso
+/// America/Sao_Paulo): hoje + próximos 2 dias no detalhe de qualquer
+/// tipo de local. <paramref name="Date"/> é a data local (yyyy-MM-dd);
+/// campos individuais podem ser null se a fonte não os trouxer.
+/// </summary>
+public record DailyWeatherForecastResponse(
+    string Date,
+    int? WeatherCode,
+    double? TemperatureMinC,
+    double? TemperatureMaxC,
+    int? PrecipitationProbabilityPercent,
+    double? WindSpeedMaxKmh);
 
 /// <summary>
 /// Condições atuais do tempo (Open-Meteo Forecast, variáveis current).

@@ -23,7 +23,7 @@ public interface IPlaceWeatherProvider
     /// falharem ou não trouxerem nenhum campo.
     /// </summary>
     Task<PublicWeatherResponse?> GetCurrentAsync(double latitude, double longitude,
-        CancellationToken cancellationToken = default);
+        bool includeMarine, CancellationToken cancellationToken = default);
 }
 
 /// <summary>
