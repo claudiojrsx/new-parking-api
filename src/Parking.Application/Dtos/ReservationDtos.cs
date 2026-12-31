@@ -73,6 +73,9 @@ public record ReservationServiceResponse(
 /// cada serviço com seu snapshot, na ordem escolhida. Snapshot não
 /// muda se o serviço/profissional for editado ou excluído depois
 /// (o id vira null na exclusão, o snapshot fica).
+/// <paramref name="CustomerAvatarUrl"/> é a foto de perfil do cliente
+/// (null = sem foto) — vem na visão do dono (lista do local, central
+/// de reservas recebidas e ações) e na do próprio visitante.
 /// </summary>
 public record ReservationResponse(
     Guid Id,
@@ -97,7 +100,8 @@ public record ReservationResponse(
     int? ServiceDurationMinutes = null,
     decimal? ServicePrice = null,
     string? ProfessionalName = null,
-    IReadOnlyList<ReservationServiceResponse>? Services = null);
+    IReadOnlyList<ReservationServiceResponse>? Services = null,
+    string? CustomerAvatarUrl = null);
 
 /// <summary>
 /// Lista de reservas ({ items: [...] }): próximas primeiro (pendentes

@@ -705,7 +705,8 @@ public class AdminService(
             ?? throw new NotFoundException("Local não encontrado.");
         var place = await parkingLotService.OwnerResponseAsync(lot, cancellationToken);
         return new AdminPlaceResponse(place,
-            new AdminPlaceOwnerResponse(owner.Id, owner.Name, owner.Email, owner.IsBlocked));
+            new AdminPlaceOwnerResponse(owner.Id, owner.Name, owner.Email,
+                owner.IsBlocked, owner.AvatarUrl));
     }
 
     private async Task<AdminUserResponse> ToAdminUserAsync(User user,
@@ -723,7 +724,8 @@ public class AdminService(
         // não o efetivo: validade vencida aparece como está, para
         // dar para renovar pelo painel.
         PlanAccess.Code(user.Plan),
-        OwnerAccess.AsUtc(user.PlanExpiresAtUtc));
+        OwnerAccess.AsUtc(user.PlanExpiresAtUtc),
+        user.AvatarUrl);
 
     /// <summary>Conta com solicitação de dono; inexistente ou sem solicitação é 404.</summary>
     private async Task<User> GetOwnerRequestOrThrowAsync(Guid userId,
@@ -754,7 +756,8 @@ public class AdminService(
         user.OwnerRejectionReason,
         OwnerAccess.AsUtc(user.OwnerRequestedAtUtc),
         OwnerAccess.AsUtc(user.OwnerReviewedAtUtc),
-        OwnerAccess.AsUtc(user.CreatedAt)!.Value);
+        OwnerAccess.AsUtc(user.CreatedAt)!.Value,
+        user.AvatarUrl);
 
     private static OwnerAccessStatus ParseOwnerRequestStatus(string? status)
     {

@@ -82,6 +82,8 @@ database/AddPushSubscriptions.sql # idem, migration dos avisos push no celular
 database/PostgresAddPushSubscriptions.sql # idem, avisos push no PostgreSQL
 database/AddStudioBooking.sql   # idem, agenda do estúdio de beleza
 database/PostgresAddStudioBooking.sql # idem, agenda do estúdio no PostgreSQL
+database/AddUserAvatar.sql      # idem, foto de perfil do usuário (Users.AvatarUrl)
+database/PostgresAddUserAvatar.sql # idem, foto de perfil no PostgreSQL
 src/
   Parking.Api/                # Controllers, Program.cs, Swagger, middleware de erros
   Parking.Application/        # DTOs, interfaces, services (AuthService, ParkingLotService)
@@ -240,16 +242,18 @@ para cair no ponto correto do mapa. Para ver só um tipo:
 | POST | `/public/parking-lots/{id}/coupons/{campaignId}/claim` | — ou Bearer (header `X-Device-Token`) | Pega um cupom (um por aparelho/campanha; logado, um por conta e vincula — seção **Conta do visitante**; recompensa com `pointsCost` exige login e saldo — seção **Pontos e fidelidade**) |
 | POST | `/public/coupons/status` | — | Status de até 100 códigos ("meus cupons"); desconhecidos omitidos |
 | POST | `/auth/register` | — | Cria a conta e retorna o JWT; `accountType: "owner"` + `ownerRequest` nasce aguardando validação de dono — seção **Validação de dono de estabelecimento** |
-| GET/PATCH | `/me` | Bearer | Perfil da conta (`id`, `name`, `email`, `createdAt`, `placesCount`, `ownerAccessStatus`, `canCreatePlaces`, `ownerRequest`, `plan`, `planExpiresAtUtc`, `planFeatures`) / troca o nome — seções **Conta do visitante**, **Validação de dono de estabelecimento** e **Planos da Maré (gating)** |
+| GET/PATCH | `/me` | Bearer | Perfil da conta (`id`, `name`, `email`, `createdAt`, `placesCount`, `ownerAccessStatus`, `canCreatePlaces`, `ownerRequest`, `plan`, `planExpiresAtUtc`, `planFeatures`, `avatarUrl`) / troca o nome — seções **Conta do visitante**, **Validação de dono de estabelecimento** e **Planos da Maré (gating)** |
 | POST | `/me/owner-request` | Bearer | Visitante/recusado solicita acesso de dono (`{ establishmentName, placeType, city, phone }`) e volta para análise; devolve o perfil |
 | GET | `/admin-api/owner-requests?status=pending\|approved\|rejected` | Bearer (admin) | Fila de solicitações de dono (omitido = `pending`, mais antigas primeiro) |
 | POST | `/admin-api/owner-requests/{userId}/approve` · `/reject` | Bearer (admin) | Aprova/recusa (com `{ reason }` obrigatório) a solicitação de dono; avisa por e-mail |
 | POST | `/admin-api/users/{id}/delete` | Bearer (admin) | Exclui a conta do usuário (irreversível; exige `{ confirmEmail }` igual ao e-mail da conta; admin não exclui a si mesmo nem outra conta administradora) |
 | PUT | `/admin-api/places/{id}` | Bearer (admin) | **Edita qualquer local** (mesmo payload/validações do dono; não muda dono nem status de aprovação; auditoria no log) — seção **Edição de qualquer local pelo admin** |
 | PUT | `/admin-api/users/{id}/plan` | Bearer (admin) | Atribui o plano da conta (`{ plan, planExpiresAtUtc }`; códigos `essential`/`plus`/`pro`/`multi`, validade opcional) — seção **Planos da Maré (gating)** |
+| POST | `/me/avatar` | Bearer | Envia/troca a foto de perfil (multipart, campo `file`; JPEG/PNG/WebP até 5 MB, validação real; inválida = 400 e a atual fica); devolve o perfil atualizado com `avatarUrl` — seção **Conta do visitante** |
+| DELETE | `/me/avatar` | Bearer | Remove a foto de perfil (`avatarUrl` volta a `null`), idempotente; devolve o perfil atualizado |
 | POST | `/me/change-password` | Bearer | Troca a senha conferindo a atual; invalida links de recuperação pendentes |
 | DELETE | `/me` | Bearer | Exclui a conta de verdade (com locais, exige `confirmDeletePlaces: true`, senão 409 com `placesCount`) |
-| GET | `/me/export` | Bearer | Exporta os dados da conta num JSON (perfil, favoritos, cupons, avaliações, locais, pontos, reservas) |
+| GET | `/me/export` | Bearer | Exporta os dados da conta num JSON (perfil com `avatarUrl`, favoritos, cupons, avaliações, locais, pontos, reservas) |
 | GET/PUT/DELETE | `/me/favorites[/{parkingLotId}]` | Bearer | Favoritos sincronizados da conta (PUT/DELETE idempotentes; inativo aceito, inexistente 404) |
 | POST | `/me/favorites/merge` | Bearer | Funde os favoritos do aparelho na conta (máx. 200 ids) e devolve a lista final |
 | GET | `/me/coupons` | Bearer | Cupons vinculados à conta (mesmo formato/status do status em lote) |
@@ -867,13 +871,14 @@ curl -X DELETE "http://localhost:5096/parking-lots/<ID>/photos/<PHOTO_ID>" \
 
 ## Storage de fotos: Local ou S3 (Cloudflare R2)
 
-Onde as fotos (galeria do local **e** foto de item do cardápio, mesmo
-storage) são guardadas é configuração, seção `Storage`:
+Onde as fotos (galeria do local, foto de item do cardápio **e** foto
+de perfil do usuário, mesmo storage) são guardadas é configuração,
+seção `Storage`:
 
 | `Storage:Provider` | Onde fica | URL salva/retornada |
 |---|---|---|
-| `Local` (padrão) | Disco, `wwwroot/uploads/parking-lots/<ID>/<guid>.ext`, servida pela API | Relativa: `/uploads/parking-lots/<ID>/<guid>.ext` |
-| `S3` | Bucket compatível com S3 (Cloudflare R2 no combo gratuito; MinIO/AWS S3 também), chave `parking-lots/<ID>/<guid>.ext` | Absoluta: `{PublicBaseUrl}/parking-lots/<ID>/<guid>.ext` |
+| `Local` (padrão) | Disco, `wwwroot/uploads/parking-lots/<ID>/<guid>.ext` (local/cardápio) e `wwwroot/uploads/avatars/<userId>/<guid>.ext` (perfil), servidas pela API | Relativa: `/uploads/parking-lots/<ID>/<guid>.ext` / `/uploads/avatars/<userId>/<guid>.ext` |
+| `S3` | Bucket compatível com S3 (Cloudflare R2 no combo gratuito; MinIO/AWS S3 também), chave `parking-lots/<ID>/<guid>.ext` / `avatars/<userId>/<guid>.ext` | Absoluta: `{PublicBaseUrl}/parking-lots/<ID>/<guid>.ext` / `{PublicBaseUrl}/avatars/<userId>/<guid>.ext` |
 
 Desenvolvimento e deploy com volume não mudam nada: sem configurar,
 é `Local`. Para o S3, as chaves (em produção, só variáveis de
@@ -1360,7 +1365,9 @@ avaliação por conta por local** sem impedir os registros anônimos
 (`UserId` nulo).
 
 **Perfil (`/me`, Bearer):** `GET /me` devolve `{ id, name, email,
-createdAt, placesCount }` (locais cadastrados, incluindo desativados);
+createdAt, placesCount, avatarUrl, ... }` (locais cadastrados,
+incluindo desativados; `avatarUrl` é a foto de perfil, `null` sem
+foto — o login/cadastro também devolve `user.avatarUrl`);
 `PATCH /me { name }` troca o nome de exibição (2–120 caracteres, erro
 400 `{ "error": "..." }` em português) e devolve o perfil;
 `POST /me/change-password { currentPassword, newPassword }` confere a
@@ -1370,6 +1377,37 @@ válidos até vencer — são stateless). Sem token é 401; token de conta já
 excluída também é 401 aqui. O e-mail só aparece no perfil e na
 exportação da própria conta — **nenhum DTO público carrega e-mail** (nem
 `userId` de quem avaliou/pegou cupom).
+
+**Foto de perfil (`/me/avatar`, Bearer):** `POST /me/avatar`
+(multipart/form-data, campo `file`) envia ou troca a foto — JPEG,
+PNG ou WebP de até **5 MB**, com a mesma validação real da galeria
+(extensão + content-type + assinatura/magic bytes; arquivo renomeado
+não passa). Inválida é **400 `{ "error": "..." }`** em português e a
+foto atual fica; sem token é 401; teto anti-abuso de 30/min por IP
+(429). A imagem vai para o storage existente em **chave própria de
+avatar** (`avatars/<userId>/<guid>.ext` no R2/S3,
+`/uploads/avatars/<userId>/<guid>.ext` no Local — seção **Storage de
+fotos**), a URL nova é gravada em `Users.AvatarUrl` (migration
+`AddUserAvatar` nos dois providers; scripts
+`database/AddUserAvatar.sql` e `database/PostgresAddUserAvatar.sql`)
+e a foto anterior é apagada do storage **best-effort** depois de
+gravar (falha ao apagar não desfaz a troca; se o banco não gravar, o
+arquivo novo é removido). `DELETE /me/avatar` remove a foto
+(`avatarUrl` volta a `null`, arquivo apagado best-effort) e é
+**idempotente** (sem foto também é sucesso). **Os dois devolvem o
+perfil atualizado** (mesmo formato do `GET /me`). Onde a foto
+aparece: `avatarUrl` no perfil/login e na exportação de dados;
+`authorAvatarUrl` nas avaliações públicas e na área do dono (e em
+`GET /me/reviews`) — **`null` para avaliação anônima** ou conta sem
+foto, e o e-mail/id da conta continuam fora do DTO público;
+`avatarUrl` na lista de usuários do admin
+(`GET /admin-api/users`, respostas de plano/bloqueio, solicitações
+de dono e dono do local em `ownerAvatarUrl`); e
+`customerAvatarUrl` para o dono nas reservas recebidas (lista do
+local, central `/me/owner-reservations` e ações) e nos pedidos da
+comanda (área do dono; no cliente continua `null`, como o
+`customerName`). Excluir a conta (pela própria pessoa ou pelo admin)
+apaga também o arquivo da foto, best-effort, depois do commit.
 
 **Favoritos da conta:** `GET /me/favorites` devolve `[{ parkingLotId,
 createdAt }]` (recentes primeiro; os cards vêm do `by-ids` público);
@@ -1417,7 +1455,7 @@ próprio local continua permitido, como sempre foi.
 
 **Exportação:** `GET /me/export` devolve num JSON só (com
 `Content-Disposition: attachment; filename="mare-meus-dados.json"`) o
-perfil, os favoritos (id + nome do local), os cupons vinculados, as
+perfil (com `avatarUrl`), os favoritos (id + nome do local), os cupons vinculados, as
 avaliações próprias, os locais próprios em resumo e as preferências da
 central de alertas (`notificationPreferences`) — só da própria conta.
 Registro anônimo só do aparelho não entra: sem vínculo, o servidor não

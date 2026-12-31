@@ -75,6 +75,9 @@ public class UserConfiguration : IEntityTypeConfiguration<User>
         builder.HasIndex(u => u.Email).IsUnique();
         builder.Property(u => u.PasswordHash).HasMaxLength(300).IsRequired();
         builder.Property(u => u.CreatedAt).IsRequired();
+        // Foto de perfil (migration AddUserAvatar): URL pública ou null
+        // (sem foto); mesmo teto das demais URLs de foto (500).
+        builder.Property(u => u.AvatarUrl).HasMaxLength(500);
         builder.Property(u => u.IsBlocked).HasDefaultValue(false).IsRequired();
         builder.Property(u => u.BlockedAtUtc);
         // Acesso de dono: contas anteriores nascem "none" pelo default da

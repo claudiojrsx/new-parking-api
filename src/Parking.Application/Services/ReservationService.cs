@@ -191,7 +191,7 @@ public class ReservationService(
         await PushReservationChangedAsync(reservation.Reservation,
             reservation.Lot.OwnerId, cancellationToken);
         return ToResponse(reservation.Reservation, reservation.Lot,
-            user.Name, visitorEmail: null);
+            user.Name, visitorEmail: null, user.AvatarUrl);
     }
 
     // ----- visitante: minhas reservas -----
@@ -210,7 +210,7 @@ public class ReservationService(
         await ExpireLazilyAsync(rows, NowUtc(), cancellationToken);
         var items = OrderUpcomingFirst(rows, NowUtc())
             .Select(r => ToResponse(r, r.ParkingLot!, user.Name,
-                visitorEmail: null))
+                visitorEmail: null, user.AvatarUrl))
             .ToList();
         return new ReservationListResponse(items);
     }
@@ -246,7 +246,8 @@ public class ReservationService(
             reservation, lot, user.Name, cancellationToken);
         await PushReservationChangedAsync(
             reservation, lot.OwnerId, cancellationToken);
-        return ToResponse(reservation, lot, user.Name, visitorEmail: null);
+        return ToResponse(reservation, lot, user.Name, visitorEmail: null,
+            user.AvatarUrl);
     }
 
     // ----- dono: lista e configuração -----
@@ -276,7 +277,7 @@ public class ReservationService(
             .ToList();
         var items = OrderUpcomingFirst(filtered, NowUtc())
             .Select(r => ToResponse(r, lot, r.User?.Name ?? string.Empty,
-                r.User?.Email))
+                r.User?.Email, r.User?.AvatarUrl))
             .ToList();
         return new ReservationListResponse(items);
     }
@@ -395,7 +396,8 @@ public class ReservationService(
         var items = ordered
             .Take(OwnerCentralMaxItems)
             .Select(r => ToResponse(r, r.ParkingLot!,
-                r.User?.Name ?? string.Empty, r.User?.Email))
+                r.User?.Name ?? string.Empty, r.User?.Email,
+                r.User?.AvatarUrl))
             .ToList();
         return new OwnerReservationsResponse(
             items, pendingByPlace.Values.Sum(), placeItems);
@@ -670,7 +672,7 @@ public class ReservationService(
         await PushReservationChangedAsync(
             reservation, lot.OwnerId, cancellationToken);
         return ToResponse(reservation, lot, reservation.User?.Name ?? string.Empty,
-            reservation.User?.Email);
+            reservation.User?.Email, reservation.User?.AvatarUrl);
     }
 
     // ----- validação do pedido -----
@@ -934,9 +936,10 @@ public class ReservationService(
     }
 
     private static ReservationResponse ToResponse(Reservation reservation,
-        ParkingLot lot, string visitorName, string? visitorEmail) =>
+        ParkingLot lot, string visitorName, string? visitorEmail,
+        string? customerAvatarUrl = null) =>
         ReservationResponseMapper.ToResponse(
-            reservation, lot, visitorName, visitorEmail);
+            reservation, lot, visitorName, visitorEmail, customerAvatarUrl);
 
     private async Task<User> GetUserOrThrowAsync(Guid userId,
         CancellationToken cancellationToken) =>

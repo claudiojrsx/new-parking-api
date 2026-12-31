@@ -3,6 +3,7 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Caching.Memory;
+using Parking.Application.Common;
 using Parking.Application.Dtos;
 using Parking.Application.Services;
 
@@ -64,7 +65,7 @@ public class MeController(
 
     // ----- perfil -----
 
-    /// <summary>Perfil da conta: id, name, email, createdAt e placesCount (locais cadastrados, incl. desativados).</summary>
+    /// <summary>Perfil da conta: id, name, email, createdAt, placesCount (locais cadastrados, incl. desativados) e avatarUrl (foto de perfil, null sem foto).</summary>
     [HttpGet]
     [ProducesResponseType(typeof(ProfileResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
@@ -80,6 +81,56 @@ public class MeController(
     public async Task<ActionResult<ProfileResponse>> UpdateProfile(
         UpdateProfileRequest request, CancellationToken cancellationToken) =>
         Ok(await accountService.UpdateProfileAsync(UserId, request, cancellationToken));
+
+    /// <summary>
+    /// Envia/troca a foto de perfil (multipart/form-data, campo
+    /// "file"): JPEG, PNG ou WebP de até 5 MB, conferidos por
+    /// extensão, content-type e assinatura do arquivo (inválido é
+    /// 400 { error } em português e a foto atual fica). A foto nova
+    /// vai para o storage existente em chave própria de avatar
+    /// (avatars/{userId}/... no R2/S3, /uploads/avatars/{userId}/...
+    /// no Local) e a anterior é apagada best-effort. Devolve o perfil
+    /// atualizado (mesmo formato do GET /me, com avatarUrl novo).
+    /// Sem token é 401.
+    /// </summary>
+    [HttpPost("avatar")]
+    [Consumes("multipart/form-data")]
+    [RequestSizeLimit(6 * 1024 * 1024)]
+    [ProducesResponseType(typeof(ProfileResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    public async Task<ActionResult<ProfileResponse>> UploadAvatar(
+        IFormFile? file, CancellationToken cancellationToken)
+    {
+        if (!TryConsumeBudget("me-avatar"))
+            return TooManyCalls();
+        if (file is null)
+            throw new ValidationException(
+                "Selecione uma foto de perfil para enviar (campo \"file\").");
+
+        await using var content = file.OpenReadStream();
+        return Ok(await accountService.UploadAvatarAsync(UserId, content,
+            file.FileName, file.ContentType, file.Length, cancellationToken));
+    }
+
+    /// <summary>
+    /// Remove a foto de perfil: avatarUrl volta a null e o arquivo
+    /// sai do storage best-effort. Idempotente (sem foto também é
+    /// 200). Devolve o perfil atualizado, com avatarUrl null.
+    /// </summary>
+    [HttpDelete("avatar")]
+    [ProducesResponseType(typeof(ProfileResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    public async Task<ActionResult<ProfileResponse>> RemoveAvatar(
+        CancellationToken cancellationToken)
+    {
+        if (!TryConsumeBudget("me-avatar"))
+            return TooManyCalls();
+        return Ok(await accountService.RemoveAvatarAsync(
+            UserId, cancellationToken));
+    }
 
     /// <summary>
     /// Troca a senha ({ currentPassword, newPassword }): senha atual

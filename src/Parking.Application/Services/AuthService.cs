@@ -192,7 +192,8 @@ public class AuthService(
             OwnerAccess.CanCreatePlaces(user, adminOptions),
             OwnerAccess.ToResponse(user),
             plan, planExpiresAtUtc,
-            PlanAccess.Features(user, adminOptions, now)));
+            PlanAccess.Features(user, adminOptions, now),
+            user.AvatarUrl));
     }
 
     /// <summary>32 bytes de aleatoriedade criptográfica em base64url (43 caracteres).</summary>

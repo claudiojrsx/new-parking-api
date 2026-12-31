@@ -456,7 +456,8 @@ public class StudioBookingService(
         await PushReservationChangedAsync(created.Reservation,
             created.Lot.OwnerId, cancellationToken);
         return ReservationResponseMapper.ToResponse(
-            created.Reservation, created.Lot, user.Name, visitorEmail: null);
+            created.Reservation, created.Lot, user.Name, visitorEmail: null,
+            user.AvatarUrl);
     }
 
     // ----- dono: remarcar -----
@@ -572,7 +573,8 @@ public class StudioBookingService(
         await PushReservationChangedAsync(reservation, lot.OwnerId,
             cancellationToken);
         return ReservationResponseMapper.ToResponse(reservation, lot,
-            reservation.User?.Name ?? string.Empty, reservation.User?.Email);
+            reservation.User?.Name ?? string.Empty, reservation.User?.Email,
+            reservation.User?.AvatarUrl);
     }
 
     // ----- regras compartilhadas -----

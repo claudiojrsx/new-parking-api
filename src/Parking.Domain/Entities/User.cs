@@ -34,6 +34,28 @@ public class User
     public string PasswordHash { get; private set; } = string.Empty;
     public DateTime CreatedAt { get; private set; }
 
+    /// <summary>
+    /// Foto de perfil (avatar): URL pública da imagem enviada em
+    /// POST /me/avatar (relativa /uploads/avatars/... no storage Local,
+    /// absoluta do bucket no S3/R2 — mesmo padrão das fotos de local).
+    /// Null = sem foto (o front mostra iniciais/placeholder). É pública
+    /// por desenho: aparece nas avaliações da conta, para o dono nas
+    /// reservas/comandas do cliente e na lista de usuários do admin;
+    /// o e-mail continua nunca aparecendo em DTO público.
+    /// </summary>
+    public string? AvatarUrl { get; private set; }
+
+    /// <summary>Define/troca a foto de perfil (URL já salva no storage).</summary>
+    public void SetAvatar(string avatarUrl)
+    {
+        if (string.IsNullOrWhiteSpace(avatarUrl))
+            throw new Exceptions.DomainException("Foto de perfil é obrigatória.");
+        AvatarUrl = avatarUrl.Trim();
+    }
+
+    /// <summary>Remove a foto de perfil (volta a null). Idempotente.</summary>
+    public void ClearAvatar() => AvatarUrl = null;
+
     /// <summary>Bloqueada pela administração: não entra nem gerencia (token antigo é recusado).</summary>
     public bool IsBlocked { get; private set; }
 

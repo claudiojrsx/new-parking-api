@@ -80,7 +80,7 @@ public class ReviewService(
                 byAccount.UpdateByReviewer(request.Rating, authorName!,
                     request.Comment, now);
                 await reviews.SaveChangesAsync(cancellationToken);
-                return new UpsertResult(ToResponse(byAccount), Created: false);
+                return new UpsertResult(ToResponse(byAccount, account.AvatarUrl), Created: false);
             }
         }
 
@@ -103,7 +103,7 @@ public class ReviewService(
                 existing.UpdateByReviewer(request.Rating, authorName!,
                     request.Comment, now);
                 await reviews.SaveChangesAsync(cancellationToken);
-                return new UpsertResult(ToResponse(existing), Created: false);
+                return new UpsertResult(ToResponse(existing, account?.AvatarUrl), Created: false);
             }
         }
 
@@ -111,7 +111,7 @@ public class ReviewService(
             request.Comment, tokenHash ?? DeviceTokenHash.Random(), now, account?.Id);
         await reviews.AddAsync(review, cancellationToken);
         await reviews.SaveChangesAsync(cancellationToken);
-        return new UpsertResult(ToResponse(review), Created: true);
+        return new UpsertResult(ToResponse(review, account?.AvatarUrl), Created: true);
     }
 
     /// <summary>
@@ -176,7 +176,7 @@ public class ReviewService(
         Guid userId, CancellationToken cancellationToken = default)
     {
         var mine = await reviews.ListByUserAsync(userId, cancellationToken);
-        return mine.Select(ToMyResponse).ToList();
+        return mine.Select(review => ToMyResponse(review)).ToList();
     }
 
     /// <summary>
@@ -344,7 +344,7 @@ public class ReviewService(
             page,
             pageSize,
             total == 0 ? 0 : (int)Math.Ceiling(total / (double)pageSize),
-            items.Select(ToResponse).ToList());
+            items.Select(review => ToResponse(review)).ToList());
     }
 
     private async Task GetActiveLotOrThrowAsync(Guid parkingLotId,
@@ -388,12 +388,21 @@ public class ReviewService(
         review.Id, review.ParkingLotId, review.ParkingLot?.Name ?? string.Empty,
         review.Rating, review.AuthorName, review.Comment,
         review.OwnerResponse, review.OwnerRespondedAtUtc, review.IsHidden,
-        review.IsEdited, review.CreatedAtUtc, review.UpdatedAtUtc);
+        review.IsEdited, review.CreatedAtUtc, review.UpdatedAtUtc,
+        review.User?.AvatarUrl);
 
-    private static ReviewResponse ToResponse(Review review) => new(
+    /// <summary>
+    /// DTO público/do dono. AuthorAvatarUrl vem da conta autora
+    /// (navegação User carregada pelo repositório; no upsert, da conta
+    /// logada, pois a navegação pode não estar populada) e é null
+    /// para avaliação anônima ou conta sem foto.
+    /// </summary>
+    private static ReviewResponse ToResponse(Review review,
+        string? authorAvatarUrl = null) => new(
         review.Id, review.ParkingLotId, review.Rating, review.AuthorName, review.Comment,
         review.OwnerResponse, review.OwnerRespondedAtUtc, review.IsHidden, review.IsEdited,
-        review.CreatedAtUtc, review.UpdatedAtUtc);
+        review.CreatedAtUtc, review.UpdatedAtUtc,
+        review.UserId is null ? null : authorAvatarUrl ?? review.User?.AvatarUrl);
 
     private DateTime NowUtc() => timeProvider.GetUtcNow().UtcDateTime;
 }

@@ -64,6 +64,88 @@ public class AccountService(
     }
 
     /// <summary>
+    /// Envia/troca a foto de perfil (POST /me/avatar, multipart campo
+    /// "file"): JPEG, PNG ou WebP de até 5 MB, validação real por
+    /// extensão + content-type + assinatura (PhotoValidation, a mesma
+    /// da galeria/cardápio — arquivo renomeado não passa; inválido é
+    /// 400 em português e a foto atual fica). Salva no storage
+    /// existente em chave própria de avatar (avatars/{userId}/... no
+    /// S3/R2, /uploads/avatars/{userId}/... no Local), grava a URL nova
+    /// e só então apaga a anterior, best-effort (falha ao apagar não
+    /// desfaz a troca). Se o banco não gravar, o arquivo novo é
+    /// removido para não ficar órfão. Devolve o perfil atualizado
+    /// (ProfileResponse, com avatarUrl) — mesmo formato do PATCH /me.
+    /// </summary>
+    public async Task<ProfileResponse> UploadAvatarAsync(Guid userId,
+        Stream content, string? fileName, string? contentType, long length,
+        CancellationToken cancellationToken = default)
+    {
+        var user = await GetUserOrThrowAsync(userId, cancellationToken);
+        var (buffered, extension) = await PhotoValidation.ValidateAsync(
+            new PhotoValidation.PhotoUpload(content, fileName, contentType, length),
+            cancellationToken);
+        await using var _ = buffered;
+
+        var previousAvatarUrl = user.AvatarUrl;
+        var avatarUrl = await photoStorage.SaveAvatarAsync(
+            user.Id, buffered, extension, cancellationToken);
+        try
+        {
+            user.SetAvatar(avatarUrl);
+            await users.SaveChangesAsync(cancellationToken);
+        }
+        catch
+        {
+            // Banco não gravou: não deixa arquivo órfão no storage.
+            await DeletePhotoBestEffortAsync(avatarUrl, cancellationToken);
+            throw;
+        }
+
+        if (!string.Equals(previousAvatarUrl, avatarUrl, StringComparison.Ordinal))
+            await DeletePhotoBestEffortAsync(previousAvatarUrl, cancellationToken);
+        return await ToProfileAsync(user, cancellationToken);
+    }
+
+    /// <summary>
+    /// Remove a foto de perfil (DELETE /me/avatar): avatarUrl volta a
+    /// null e o arquivo sai do storage best-effort depois de gravar.
+    /// Idempotente — sem foto também é sucesso. Devolve o perfil
+    /// atualizado (avatarUrl null).
+    /// </summary>
+    public async Task<ProfileResponse> RemoveAvatarAsync(Guid userId,
+        CancellationToken cancellationToken = default)
+    {
+        var user = await GetUserOrThrowAsync(userId, cancellationToken);
+        var previousAvatarUrl = user.AvatarUrl;
+        if (previousAvatarUrl is not null)
+        {
+            user.ClearAvatar();
+            await users.SaveChangesAsync(cancellationToken);
+            await DeletePhotoBestEffortAsync(previousAvatarUrl, cancellationToken);
+        }
+        return await ToProfileAsync(user, cancellationToken);
+    }
+
+    /// <summary>
+    /// Apaga arquivo do storage sem nunca derrubar a ação já gravada
+    /// (troca/remoção de avatar, exclusão de conta): o DeleteAsync já
+    /// ignora URL que não é nossa; aqui qualquer falha restante (disco,
+    /// rede) também vira silêncio — no máximo fica um órfão no storage.
+    /// </summary>
+    private async Task DeletePhotoBestEffortAsync(string? publicUrl,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await photoStorage.DeleteAsync(publicUrl, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Best-effort: a foto já saiu do banco/perfil.
+        }
+    }
+
+    /// <summary>
     /// Troca a senha logado (POST /me/change-password): senha atual errada
     /// é 400 em português; a nova segue a política do cadastro (8 a 100).
     /// Links de recuperação pendentes morrem junto (quem trocou a senha
@@ -158,7 +240,12 @@ public class AccountService(
     private async Task<int> DeleteUserAndDataAsync(User user,
         IReadOnlyList<ParkingLot> places, CancellationToken cancellationToken)
     {
+        // Foto de perfil sai junto (best-effort, depois do commit,
+        // como os arquivos dos locais): excluir a conta não deixa a
+        // foto da pessoa órfã no storage.
         var photoUrls = new List<string>();
+        if (user.AvatarUrl is { } avatarUrl)
+            photoUrls.Add(avatarUrl);
         await users.InTransactionAsync(async () =>
         {
             // Locais próprios primeiro, apagados fisicamente com todos os
@@ -195,9 +282,10 @@ public class AccountService(
         }, cancellationToken);
 
         // Arquivos só depois do commit: se a transação falhar, nada some
-        // do storage. DeleteAsync ignora URL que não é upload nosso.
+        // do storage. DeleteAsync ignora URL que não é upload nosso;
+        // falha de exclusão não desfaz a conta já excluída.
         foreach (var photoUrl in photoUrls)
-            await photoStorage.DeleteAsync(photoUrl, cancellationToken);
+            await DeletePhotoBestEffortAsync(photoUrl, cancellationToken);
 
         return places.Count;
     }
@@ -402,7 +490,8 @@ public class AccountService(
             OwnerAccess.CanCreatePlaces(user, adminOptions),
             OwnerAccess.ToResponse(user),
             plan, planExpiresAtUtc,
-            PlanAccess.Features(user, adminOptions, now));
+            PlanAccess.Features(user, adminOptions, now),
+            user.AvatarUrl);
     }
 
     private static FavoriteResponse ToFavoriteResponse(UserFavorite favorite) =>

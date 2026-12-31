@@ -13,7 +13,8 @@ namespace Parking.Application.Services;
 internal static class ReservationResponseMapper
 {
     public static ReservationResponse ToResponse(Reservation reservation,
-        ParkingLot lot, string visitorName, string? visitorEmail) => new(
+        ParkingLot lot, string visitorName, string? visitorEmail,
+        string? customerAvatarUrl = null) => new(
         reservation.Id, lot.Id, lot.Name, OwnerAccess.PlaceTypeCode(lot.Type),
         AsUtc(reservation.StartsAtUtc), AsUtc(reservation.EndsAtUtc),
         reservation.DurationMinutes, reservation.PartySize,
@@ -23,7 +24,7 @@ internal static class ReservationResponseMapper
         reservation.ServiceId, reservation.ProfessionalId,
         reservation.ServiceName, reservation.ServiceDurationMinutes,
         reservation.ServicePrice, reservation.ProfessionalName,
-        ServicesOf(reservation));
+        ServicesOf(reservation), customerAvatarUrl);
 
     /// <summary>
     /// Serviços do agendamento com snapshot, na ordem escolhida.

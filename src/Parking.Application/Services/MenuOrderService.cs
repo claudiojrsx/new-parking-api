@@ -474,7 +474,7 @@ public class MenuOrderService(
             filtered = filtered.Where(o => o.Status == statusFilter);
 
         var items = OrderQueueFirst(filtered.ToList())
-            .Select(o => ToResponse(o, o.User?.Name))
+            .Select(o => ToResponse(o, o.User?.Name, o.User?.AvatarUrl))
             .ToList();
         return new MenuOrderListResponse(items);
     }
@@ -595,7 +595,7 @@ public class MenuOrderService(
                 break;
         }
         await PushOrderChangedAsync(order, lot.OwnerId, cancellationToken);
-        return ToResponse(order, order.User?.Name);
+        return ToResponse(order, order.User?.Name, order.User?.AvatarUrl);
     }
 
     // ----- público/cliente -----
@@ -1079,7 +1079,7 @@ public class MenuOrderService(
         await notificationService.NotifyMenuOrderPaymentConfirmedAsync(
             order, lot, cancellationToken);
         await PushOrderChangedAsync(order, lot.OwnerId, cancellationToken);
-        return ToResponse(order, order.User?.Name);
+        return ToResponse(order, order.User?.Name, order.User?.AvatarUrl);
     }
 
     /// <summary>
@@ -1106,7 +1106,7 @@ public class MenuOrderService(
         await notificationService.NotifyMenuOrderPaymentRefundedAsync(
             order, lot, cancellationToken);
         await PushOrderChangedAsync(order, lot.OwnerId, cancellationToken);
-        return ToResponse(order, order.User?.Name);
+        return ToResponse(order, order.User?.Name, order.User?.AvatarUrl);
     }
 
     /// <summary>
@@ -1290,7 +1290,7 @@ public class MenuOrderService(
         await notificationService.NotifyMenuOrderSplitPaymentConfirmedAsync(
             order, lot, confirmed!, cancellationToken);
         await PushOrderChangedAsync(order, lot.OwnerId, cancellationToken);
-        return ToResponse(order, order.User?.Name);
+        return ToResponse(order, order.User?.Name, order.User?.AvatarUrl);
     }
 
     private async Task<MenuOrder> GetMineOrderAsync(Guid userId, Guid orderId,
@@ -1695,7 +1695,7 @@ public class MenuOrderService(
         ToTableResponse(table), token, $"/local/{placeId}?mesa={token}");
 
     internal static MenuOrderResponse ToResponse(MenuOrder order,
-        string? customerName) => new(
+        string? customerName, string? customerAvatarUrl = null) => new(
         order.Id,
         order.ParkingLotId,
         order.PlaceName,
@@ -1738,7 +1738,8 @@ public class MenuOrderService(
                     : null,
                 part.PixTxId))
             .ToList(),
-        order.RefundPending);
+        order.RefundPending,
+        customerAvatarUrl);
 
     private DateTime NowUtc() => timeProvider.GetUtcNow().UtcDateTime;
 }

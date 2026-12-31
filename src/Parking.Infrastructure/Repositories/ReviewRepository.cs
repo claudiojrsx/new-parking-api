@@ -10,17 +10,22 @@ public class ReviewRepository(ParkingDbContext db) : IReviewRepository
 {
     public Task<Review?> GetByLotAndTokenHashAsync(Guid parkingLotId, string reviewerTokenHash,
         CancellationToken cancellationToken = default) =>
-        db.Reviews.FirstOrDefaultAsync(
-            r => r.ParkingLotId == parkingLotId && r.ReviewerTokenHash == reviewerTokenHash,
-            cancellationToken);
+        db.Reviews
+            .Include(r => r.User) // authorAvatarUrl (null p/ anônima)
+            .FirstOrDefaultAsync(
+                r => r.ParkingLotId == parkingLotId && r.ReviewerTokenHash == reviewerTokenHash,
+                cancellationToken);
 
     public Task<Review?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default) =>
-        db.Reviews.FirstOrDefaultAsync(r => r.Id == id, cancellationToken);
+        db.Reviews
+            .Include(r => r.User) // authorAvatarUrl na moderação do dono
+            .FirstOrDefaultAsync(r => r.Id == id, cancellationToken);
 
     public async Task<IReadOnlyList<Review>> ListByLotAsync(Guid parkingLotId, bool onlyVisible,
         int skip, int take, CancellationToken cancellationToken = default) =>
         await db.Reviews
             .AsNoTracking()
+            .Include(r => r.User) // authorAvatarUrl (null p/ anônima)
             .Where(r => r.ParkingLotId == parkingLotId && (!onlyVisible || !r.IsHidden))
             .OrderByDescending(r => r.CreatedAtUtc)
             .ThenByDescending(r => r.Id)
@@ -73,20 +78,24 @@ public class ReviewRepository(ParkingDbContext db) : IReviewRepository
 
     public Task<Review?> GetByLotAndUserAsync(Guid parkingLotId, Guid userId,
         CancellationToken cancellationToken = default) =>
-        db.Reviews.FirstOrDefaultAsync(
-            r => r.ParkingLotId == parkingLotId && r.UserId == userId,
-            cancellationToken);
+        db.Reviews
+            .Include(r => r.User)
+            .FirstOrDefaultAsync(
+                r => r.ParkingLotId == parkingLotId && r.UserId == userId,
+                cancellationToken);
 
     public Task<Review?> GetByIdWithLotAsync(Guid id,
         CancellationToken cancellationToken = default) =>
         db.Reviews
             .Include(r => r.ParkingLot)
+            .Include(r => r.User)
             .FirstOrDefaultAsync(r => r.Id == id, cancellationToken);
 
     public async Task<IReadOnlyList<Review>> ListByUserAsync(Guid userId,
         CancellationToken cancellationToken = default) =>
         await db.Reviews
             .Include(r => r.ParkingLot)
+            .Include(r => r.User)
             .Where(r => r.UserId == userId)
             .OrderByDescending(r => r.CreatedAtUtc)
             .ThenByDescending(r => r.Id)

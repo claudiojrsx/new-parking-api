@@ -21,9 +21,10 @@ public record AdminSummaryResponse(
 public record AdminPlacesByStatusResponse(
     int Pending, int Approved, int Rejected, int Suspended);
 
-/// <summary>Dono de um local na visão da administração.</summary>
+/// <summary>Dono de um local na visão da administração (AvatarUrl = foto de perfil, null sem foto).</summary>
 public record AdminPlaceOwnerResponse(
-    Guid Id, string Name, string Email, bool IsBlocked);
+    Guid Id, string Name, string Email, bool IsBlocked,
+    string? AvatarUrl = null);
 
 /// <summary>
 /// Local na visão da administração (lista e detalhe de /admin-api/places):
@@ -76,6 +77,7 @@ public record AdminPlaceResponse(
     public Guid OwnerId => Owner.Id;
     public string OwnerName => Owner.Name;
     public string OwnerEmail => Owner.Email;
+    public string? OwnerAvatarUrl => Owner.AvatarUrl;
     public DateTime CreatedAt => Place.CreatedAt;
     public DateTime UpdatedAt => Place.UpdatedAt;
 }
@@ -110,7 +112,8 @@ public record AdminApproveAllResponse(
 /// plano GRAVADO e a validade dele (o que a administração atribuiu —
 /// validade vencida aparece aqui como está, para dar para renovar; o
 /// plano efetivo, com vencido caindo para essential, é o do perfil
-/// da própria conta).
+/// da própria conta). <paramref name="AvatarUrl"/> é a foto de perfil
+/// da conta (null = sem foto).
 /// </summary>
 public record AdminUserResponse(
     Guid Id,
@@ -124,7 +127,8 @@ public record AdminUserResponse(
     int CouponsClaimedCount = 0,
     int ReviewsCount = 0,
     string Plan = "essential",
-    DateTime? PlanExpiresAtUtc = null);
+    DateTime? PlanExpiresAtUtc = null,
+    string? AvatarUrl = null);
 
 /// <summary>
 /// Confirmação da exclusão de conta pela administração
@@ -154,4 +158,6 @@ public record AdminOwnerRequestResponse(
     string? RejectionReason,
     DateTime? RequestedAtUtc,
     DateTime? ReviewedAtUtc,
-    DateTime CreatedAt);
+    DateTime CreatedAt,
+    /// <summary>Foto de perfil de quem pediu (null = sem foto).</summary>
+    string? AvatarUrl = null);

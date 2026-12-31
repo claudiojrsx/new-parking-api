@@ -246,8 +246,9 @@ public record MenuOrderSplitPartResponse(
 /// Pedido da comanda. status: received → accepted → ready → delivered,
 /// ou rejected/cancelled. tableName é a mesa do QR validado (null no
 /// código/reserva). rejectionReason traz o motivo da recusa (ou do
-/// cancelamento pelo dono). customerName só vem na área do dono; na
-/// lista do cliente vem null.
+/// cancelamento pelo dono). customerName/customerAvatarUrl (foto de
+/// perfil do cliente, null sem foto) só vêm na área do dono; na
+/// lista do cliente vêm null.
 ///
 /// Pagamento: paymentMethod "pix" | "payAtPlace"; paymentStatus
 /// "unpaid" | "awaitingConfirmation" (cliente avisou que pagou o Pix)
@@ -280,7 +281,8 @@ public record MenuOrderResponse(
     string? PixTxId,
     int? SplitPeople,
     IReadOnlyList<MenuOrderSplitPartResponse> SplitParts,
-    bool RefundPending);
+    bool RefundPending,
+    string? CustomerAvatarUrl = null);
 
 /// <summary>Lista de pedidos (fila/histórico do dono ou pedidos do cliente).</summary>
 public record MenuOrderListResponse(

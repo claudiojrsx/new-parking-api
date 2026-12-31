@@ -22,8 +22,10 @@ namespace Parking.Infrastructure.Storage;
 ///
 /// Chave do objeto: a mesma organização do disco local, sem o prefixo
 /// /uploads — parking-lots/{id}/{guid}.ext (galeria e foto de item do
-/// cardápio, igual ao Local). URL pública devolvida (e salva no
-/// banco): {PublicBaseUrl}/parking-lots/{id}/{guid}.ext, absoluta.
+/// cardápio, igual ao Local) e avatars/{userId}/{guid}.ext (foto de
+/// perfil). URL pública devolvida (e salva no banco):
+/// {PublicBaseUrl}/parking-lots/{id}/{guid}.ext (ou .../avatars/...),
+/// absoluta.
 /// Nome GUID = conteúdo imutável, então o objeto sobe com
 /// Cache-Control longo (1 ano, immutable) e o content-type certo.
 ///
@@ -48,10 +50,19 @@ public class S3PhotoStorage(
 
     private const string CacheControl = "public, max-age=31536000, immutable";
 
-    public async Task<string> SaveAsync(Guid parkingLotId, Stream content, string extension,
-        CancellationToken cancellationToken = default)
+    public Task<string> SaveAsync(Guid parkingLotId, Stream content, string extension,
+        CancellationToken cancellationToken = default) =>
+        SaveKeyAsync($"parking-lots/{parkingLotId:D}/{Guid.NewGuid():N}{extension}",
+            content, extension, cancellationToken);
+
+    public Task<string> SaveAvatarAsync(Guid userId, Stream content, string extension,
+        CancellationToken cancellationToken = default) =>
+        SaveKeyAsync($"avatars/{userId:D}/{Guid.NewGuid():N}{extension}",
+            content, extension, cancellationToken);
+
+    private async Task<string> SaveKeyAsync(string key, Stream content,
+        string extension, CancellationToken cancellationToken)
     {
-        var key = $"parking-lots/{parkingLotId:D}/{Guid.NewGuid():N}{extension}";
 
         // Bufferiza (foto validada tem no máximo 5 MB): precisamos do
         // tamanho e do hash SHA-256 do corpo para assinar o PUT.
@@ -116,8 +127,9 @@ public class S3PhotoStorage(
 
     /// <summary>
     /// Extrai a chave do objeto de uma URL pública nossa, conferindo o
-    /// formato parking-lots/{guid}/{arquivo}. Qualquer outra coisa
-    /// (null, /uploads/..., URL de outro domínio) devolve null.
+    /// formato parking-lots/{guid}/{arquivo} ou
+    /// avatars/{guid}/{arquivo}. Qualquer outra coisa (null,
+    /// /uploads/..., URL de outro domínio) devolve null.
     /// </summary>
     private string? KeyFromPublicUrl(string? publicUrl)
     {
@@ -131,7 +143,7 @@ public class S3PhotoStorage(
         var key = publicUrl[prefix.Length..];
         var parts = key.Split('/', StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length != 3
-            || parts[0] != "parking-lots"
+            || parts[0] is not ("parking-lots" or "avatars")
             || !Guid.TryParse(parts[1], out _)
             || parts[2].Contains("..", StringComparison.Ordinal))
             return null;

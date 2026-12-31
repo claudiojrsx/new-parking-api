@@ -55,7 +55,9 @@ public record OwnerRequestResponse(
 /// cadeados, enquanto <paramref name="Plan"/> é o que ele exibe. A
 /// trava de verdade é no servidor (403 ao criar/editar/ativar
 /// recurso sem plano). Na exportação de dados o perfil vai junto, com
-/// plano, validade e recursos.
+/// plano, validade e recursos. <paramref name="AvatarUrl"/> é a foto
+/// de perfil (POST/DELETE /me/avatar, que devolvem este perfil
+/// atualizado); null = sem foto. Na exportação vai junto no perfil.
 /// </summary>
 public record ProfileResponse(
     Guid Id,
@@ -69,7 +71,8 @@ public record ProfileResponse(
     OwnerRequestResponse? OwnerRequest = null,
     string Plan = "essential",
     DateTime? PlanExpiresAtUtc = null,
-    PlanFeaturesResponse? PlanFeatures = null);
+    PlanFeaturesResponse? PlanFeatures = null,
+    string? AvatarUrl = null);
 
 /// <summary>
 /// Trocar o nome de exibição (PATCH /me): 2 a 120 caracteres depois de
@@ -130,6 +133,8 @@ public record MergeDeviceRequest(string? DeviceToken);
 /// os mesmos campos da avaliação pública, mais o nome do local para a tela
 /// "minhas avaliações". <paramref name="IsHidden"/> true = o dono do local
 /// ocultou na moderação (some do público, mas continua aqui).
+/// <paramref name="AuthorAvatarUrl"/> é a foto de perfil da própria
+/// conta (null = sem foto), igual ao authorAvatarUrl público.
 /// </summary>
 public record MyReviewResponse(
     Guid Id,
@@ -143,7 +148,8 @@ public record MyReviewResponse(
     bool IsHidden,
     bool IsEdited,
     DateTime CreatedAtUtc,
-    DateTime UpdatedAtUtc);
+    DateTime UpdatedAtUtc,
+    string? AuthorAvatarUrl = null);
 
 /// <summary>
 /// Editar a própria avaliação (PATCH /me/reviews/{id}): campo omitido/null
@@ -191,7 +197,7 @@ public record ExportPushSubscriptionsResponse(
 
 /// <summary>
 /// Exportação dos dados da conta (GET /me/export): perfil (com plano,
-/// validade e recursos liberados), favoritos,
+/// validade, recursos liberados e avatarUrl da foto de perfil), favoritos,
 /// cupons vinculados, avaliações próprias, locais próprios (resumo), as
 /// preferências da central de alertas, os pontos de fidelidade (saldo +
 /// histórico completo), as reservas da conta e as assinaturas de avisos

@@ -45,7 +45,8 @@ public record MessageResponse(string Message);
 /// nunca pediu). Plan/PlanExpiresAtUtc/PlanFeatures são os mesmos do
 /// perfil (GET /me): código efetivo do plano, validade gravada e
 /// recursos liberados — para o front já saber os cadeados no login,
-/// sem esperar o /me.
+/// sem esperar o /me. AvatarUrl é a foto de perfil (POST /me/avatar);
+/// null = sem foto.
 /// </summary>
 public record UserResponse(
     Guid Id,
@@ -57,6 +58,7 @@ public record UserResponse(
     OwnerRequestResponse? OwnerRequest = null,
     string Plan = "essential",
     DateTime? PlanExpiresAtUtc = null,
-    PlanFeaturesResponse? PlanFeatures = null);
+    PlanFeaturesResponse? PlanFeatures = null,
+    string? AvatarUrl = null);
 
 public record AuthResponse(string Token, DateTime ExpiresAt, UserResponse User);

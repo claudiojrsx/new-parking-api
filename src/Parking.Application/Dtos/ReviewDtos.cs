@@ -19,7 +19,13 @@ public record UpsertReviewRequest(
 /// </summary>
 public record ModerateReviewRequest(bool? IsHidden, string? OwnerResponse);
 
-/// <summary>Uma avaliação, como aparece no detalhe público e na área do dono.</summary>
+/// <summary>
+/// Uma avaliação, como aparece no detalhe público e na área do dono.
+/// <paramref name="AuthorAvatarUrl"/> é a foto de perfil da conta
+/// autora (POST /me/avatar); null quando a avaliação é anônima (só do
+/// aparelho, sem conta) ou a conta não tem foto. O e-mail/id da conta
+/// continuam nunca aparecendo aqui.
+/// </summary>
 public record ReviewResponse(
     Guid Id,
     Guid ParkingLotId,
@@ -34,7 +40,8 @@ public record ReviewResponse(
     /// <summary>True quando o visitante editou depois de publicar.</summary>
     bool IsEdited,
     DateTime CreatedAtUtc,
-    DateTime UpdatedAtUtc);
+    DateTime UpdatedAtUtc,
+    string? AuthorAvatarUrl = null);
 
 /// <summary>Quantas avaliações visíveis têm cada nota (distribuição 5 → 1).</summary>
 public record RatingDistributionItemResponse(int Rating, int Count);
