@@ -3585,3 +3585,19 @@ teste: numa barbearia/estúdio com agenda ligada, escolher 2 serviços
 quem atende os dois e resumo antes de confirmar; na busca, aba
 Comer e beber → chip Padarias (as 2 de exemplo só existem no seed
 local; padarias reais entram depois da publicação).
+
+## Transferência de local entre contas (31/12/2026)
+
+- Dono atual transfere o próprio local pelo e-mail de outra conta
+  dona existente: `POST /parking-lots/{id}/transfer` com
+  `{ email, confirmEmail }` iguais (confirmação contra erro de
+  digitação). Administração transfere qualquer local:
+  `POST /admin-api/places/{id}/transfer`, mesmas regras.
+- Destino precisa existir, não estar bloqueado e ter acesso de
+  dono aprovado (administração pode receber sempre); senão 400 em
+  português. Local de outro dono na rota do dono é 404; não-admin
+  na rota admin é 403.
+- Só muda o dono: status de aprovação, dados, galeria, cardápio,
+  reservas e pedidos acompanham o local. Auditoria no log do
+  servidor e aviso `placeTransferred` ao novo dono (central +
+  SignalR + push). Sem migration e sem variável nova.

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Microsoft.Extensions.Logging;
 using Parking.Application.Common;
 using Parking.Application.Dtos;
 using Parking.Application.Interfaces;
@@ -12,7 +13,8 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
     IPlaceEventRepository placeEvents, IReservationRepository reservations,
     IPhotoStorage photoStorage, IUserRepository users, AdminOptions adminOptions,
     NotificationService notificationService,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider,
+    ILogger<ParkingLotService> logger)
 {
     /// <summary>Fuso do "aberto agora": horário de Brasília, não o da máquina que hospeda a API.</summary>
     private static readonly TimeZoneInfo SaoPauloTimeZone =
@@ -269,6 +271,89 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
         await notificationService.NotifyAdminsPlacePendingAsync(
             parkingLot, resubmitted: true, cancellationToken);
         return await OwnerResponseAsync(parkingLot, cancellationToken);
+    }
+
+    /// <summary>
+    /// Dono atual transfere o próprio local para outra conta dona
+    /// existente, pelo e-mail (POST /parking-lots/{id}/transfer).
+    /// Local de outro dono é 404, como no resto do CRUD.
+    /// </summary>
+    public async Task<TransferPlaceResponse> TransferMineAsync(Guid ownerId,
+        Guid id, TransferPlaceRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var lot = await GetOwnedOrThrowAsync(ownerId, id, cancellationToken);
+        var actor = await users.GetByIdAsync(ownerId, cancellationToken)
+            ?? throw new NotFoundException("Local não encontrado.");
+        return await TransferLotAsync(actor, lot, request,
+            byAdmin: false, cancellationToken);
+    }
+
+    /// <summary>
+    /// Núcleo da transferência (dono atual ou administração, que
+    /// chama pelo AdminService depois de conferir o admin): valida
+    /// confirmação de e-mail, conta de destino existente, não
+    /// bloqueada e com acesso de dono aprovado (administração pode
+    /// receber sempre); troca só o dono — status de aprovação e
+    /// todos os dados do local ficam como estão. Auditoria no log
+    /// e aviso ao novo dono depois do commit.
+    /// </summary>
+    public async Task<TransferPlaceResponse> TransferLotAsync(User actor,
+        ParkingLot lot, TransferPlaceRequest request, bool byAdmin,
+        CancellationToken cancellationToken = default)
+    {
+        var email = request.Email?.Trim();
+        if (string.IsNullOrWhiteSpace(email) || !email.Contains('@'))
+            throw new ValidationException(
+                "Informe o e-mail da conta que vai receber o local.");
+        if (!string.Equals(email, request.ConfirmEmail?.Trim(),
+                StringComparison.OrdinalIgnoreCase))
+            throw new ValidationException(
+                "A confirmação não bate com o e-mail informado. " +
+                "Confira e digite o mesmo e-mail nos dois campos.");
+        var previousOwner = await users.GetByIdAsync(lot.OwnerId,
+            cancellationToken);
+        var newOwner = await users.GetByEmailAsync(email, cancellationToken)
+            ?? throw new ValidationException(
+                "Não encontramos uma conta com esse e-mail na Maré. " +
+                "A pessoa precisa ter conta antes de receber o local.");
+        if (newOwner.Id == lot.OwnerId)
+            throw new ValidationException(
+                "Este local já pertence a essa conta.");
+        if (newOwner.IsBlocked)
+            throw new ValidationException(
+                "Essa conta está bloqueada e não pode receber locais.");
+        if (newOwner.OwnerAccessStatus != OwnerAccessStatus.Approved
+            && !adminOptions.IsAdmin(newOwner.Email))
+            throw new ValidationException(
+                "Essa conta ainda não tem acesso de dono aprovado na " +
+                "Maré. Peça para ela solicitar o acesso e aguardar a " +
+                "aprovação antes da transferência.");
+        var approvalStatus = lot.ApprovalStatus;
+        lot.TransferTo(newOwner.Id, timeProvider.GetUtcNow().UtcDateTime);
+        await parkingLots.SaveChangesAsync(cancellationToken);
+        logger.LogInformation(
+            "Local transferido: {ActorKind} {ActorId} ({ActorEmail}) " +
+            "transferiu o local {PlaceId} ({PlaceName}) do dono " +
+            "{PreviousOwnerId} ({PreviousOwnerEmail}) para {NewOwnerId} " +
+            "({NewOwnerEmail}) em {ChangedAtUtc:O}; status de " +
+            "aprovação ({ApprovalStatus}) inalterado.",
+            byAdmin ? "admin" : "dono", actor.Id, actor.Email,
+            lot.Id, lot.Name, previousOwner?.Id, previousOwner?.Email,
+            newOwner.Id, newOwner.Email,
+            timeProvider.GetUtcNow().UtcDateTime, approvalStatus);
+        await notificationService.NotifyPlaceTransferredAsync(
+            lot, newOwner, previousOwner?.Name ?? actor.Name,
+            cancellationToken);
+        return new TransferPlaceResponse(
+            lot.Id, lot.Name, PlaceTypeCode(lot.Type),
+            ApprovalStatusCode(lot.ApprovalStatus),
+            previousOwner?.Id ?? Guid.Empty,
+            previousOwner?.Name ?? string.Empty,
+            previousOwner?.Email ?? string.Empty,
+            newOwner.Id, newOwner.Name, newOwner.Email,
+            $"“{lot.Name}” foi transferido para {newOwner.Name} " +
+            $"({newOwner.Email}).");
     }
 
     /// <summary>Código da API do status de aprovação.</summary>

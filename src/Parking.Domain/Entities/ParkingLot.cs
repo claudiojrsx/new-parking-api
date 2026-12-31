@@ -490,6 +490,18 @@ public class ParkingLot
     /// Seed de demonstração: exemplos nascem aprovados (são fictícios e
     /// precisam aparecer na busca para testar). Idempotente.
     /// </summary>
+    /// <summary>
+    /// Transfere o local para outra conta dona. Só muda o dono:
+    /// status de aprovação, dados, galeria, cardápio, reservas e
+    /// pedidos acompanham o local intactos.
+    /// </summary>
+    public void TransferTo(Guid newOwnerId, DateTime nowUtc)
+    {
+        OwnerId = newOwnerId;
+        Owner = null;
+        UpdatedAt = DateTime.SpecifyKind(nowUtc, DateTimeKind.Utc);
+    }
+
     public void ApproveAsDemoSeed()
     {
         if (ApprovalStatus == PlaceApprovalStatus.Approved) return;

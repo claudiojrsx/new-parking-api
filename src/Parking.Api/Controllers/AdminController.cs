@@ -125,6 +125,23 @@ public class AdminController(AdminService adminService) : ControllerBase
         CancellationToken cancellationToken) =>
         Ok(await adminService.RemovePlacePhotoAsync(AdminId, id, cancellationToken));
 
+    /// <summary>
+    /// Transfere qualquer local para outra conta dona existente,
+    /// pelo e-mail ({ email, confirmEmail } iguais). Status de
+    /// aprovação inalterado, auditoria no log e aviso ao novo dono.
+    /// Só admin (403; anônimo 401).
+    /// </summary>
+    [HttpPost("places/{id:guid}/transfer")]
+    [ProducesResponseType(typeof(TransferPlaceResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<TransferPlaceResponse>> TransferPlace(
+        Guid id, TransferPlaceRequest request,
+        CancellationToken cancellationToken) =>
+        Ok(await adminService.TransferPlaceAsync(
+            AdminId, id, request, cancellationToken));
+
     [HttpPost("places/{id:guid}/approve")]
     public async Task<ActionResult<AdminPlaceResponse>> Approve(Guid id,
         CancellationToken cancellationToken) =>

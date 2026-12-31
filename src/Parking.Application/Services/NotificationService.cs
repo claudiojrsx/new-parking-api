@@ -106,6 +106,7 @@ public class NotificationService(
     public const string TypePlaceApproved = "placeApproved";
     public const string TypePlaceRejected = "placeRejected";
     public const string TypePlaceSuspended = "placeSuspended";
+    public const string TypePlaceTransferred = "placeTransferred";
     public const string TypePlaceEventNew = "placeEventNew";
     public const string TypePointsEarned = "pointsEarned";
     public const string TypeReservationNew = "reservationNew";
@@ -826,6 +827,26 @@ public class NotificationService(
         };
         await SaveAndPushAsync([UserNotification.Create(
             owner.Id, type, CategoryDecisions, title, body,
+            "/meus-locais", lot.Id, dedupeKey: null, NowUtc())],
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// Local transferido para esta conta (pelo dono anterior ou pela
+    /// administração): avisa o novo dono na central (+ SignalR/push),
+    /// respeitando a preferência de decisões e conta bloqueada.
+    /// </summary>
+    public async Task NotifyPlaceTransferredAsync(ParkingLot lot, User newOwner,
+        string previousOwnerName, CancellationToken cancellationToken = default)
+    {
+        if (!newOwner.NotifyDecisions || newOwner.IsBlocked)
+            return;
+        await SaveAndPushAsync([UserNotification.Create(
+            newOwner.Id, TypePlaceTransferred, CategoryDecisions,
+            "Local transferido para você",
+            $"{lot.Name} agora é seu na Maré (transferido por " +
+            $"{previousOwnerName}). Ele já está em Meus locais, com " +
+            "dados, cardápio, reservas e pedidos como estavam.",
             "/meus-locais", lot.Id, dedupeKey: null, NowUtc())],
             cancellationToken);
     }

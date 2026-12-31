@@ -297,3 +297,29 @@ public record ParkingLotResponse(
     int PendingReservationsCount,
     DateTime CreatedAt,
     DateTime UpdatedAt);
+
+
+/// <summary>
+/// Transferência de local para outra conta dona existente
+/// (POST /parking-lots/{id}/transfer pelo dono atual e
+/// POST /admin-api/places/{id}/transfer pela administração).
+/// <paramref name="ConfirmEmail"/> precisa repetir
+/// <paramref name="Email"/> exatamente (sem diferenciar
+/// maiúsculas): confirmação contra erro de digitação, porque a
+/// transferência tira o local da conta de quem transfere na hora.
+/// </summary>
+public record TransferPlaceRequest(string? Email, string? ConfirmEmail);
+
+/// <summary>Resultado da transferência: dono anterior e novo dono.</summary>
+public record TransferPlaceResponse(
+    Guid PlaceId,
+    string PlaceName,
+    string Type,
+    string ApprovalStatus,
+    Guid PreviousOwnerId,
+    string PreviousOwnerName,
+    string PreviousOwnerEmail,
+    Guid NewOwnerId,
+    string NewOwnerName,
+    string NewOwnerEmail,
+    string Message);

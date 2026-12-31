@@ -201,6 +201,22 @@ public class AdminService(
     }
 
     /// <summary>
+    /// Transfere qualquer local para outra conta dona existente,
+    /// pelo e-mail (POST /admin-api/places/{id}/transfer). Mesmas
+    /// validações, auditoria e aviso ao novo dono da transferência
+    /// pelo dono atual; status de aprovação inalterado. Só admin.
+    /// </summary>
+    public async Task<TransferPlaceResponse> TransferPlaceAsync(Guid adminId,
+        Guid id, TransferPlaceRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var admin = await RequireAdminAsync(adminId, cancellationToken);
+        var lot = await GetPlaceOrThrowAsync(id, cancellationToken);
+        return await parkingLotService.TransferLotAsync(
+            admin, lot, request, byAdmin: true, cancellationToken);
+    }
+
+    /// <summary>
     /// Galeria de qualquer local como administração: adiciona fotos
     /// (POST /admin-api/places/{id}/photos), mesmas regras do dono
     /// (até 8, JPEG/PNG/WebP de até 5 MB, tudo-ou-nada). Auditoria

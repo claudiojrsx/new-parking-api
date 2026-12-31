@@ -86,6 +86,23 @@ public class ParkingLotsController(ParkingLotService parkingLotService,
         CancellationToken cancellationToken) =>
         Ok(await parkingLotService.UpdateAsync(OwnerId, id, request, cancellationToken));
 
+    /// <summary>
+    /// Transfere o local para outra conta dona existente, pelo
+    /// e-mail ({ email, confirmEmail } iguais). Sai da sua conta na
+    /// hora; status de aprovação e dados do local não mudam, e o
+    /// novo dono recebe aviso. Local de outro dono: 404; e-mail sem
+    /// conta, sem acesso de dono aprovado ou confirmação diferente:
+    /// 400 em português.
+    /// </summary>
+    [HttpPost("{id:guid}/transfer")]
+    [ProducesResponseType(typeof(TransferPlaceResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<TransferPlaceResponse>> Transfer(Guid id,
+        TransferPlaceRequest request, CancellationToken cancellationToken) =>
+        Ok(await parkingLotService.TransferMineAsync(
+            OwnerId, id, request, cancellationToken));
+
     /// <summary>Exclusão lógica: marca IsActive = false.</summary>
     [HttpDelete("{id:guid}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
