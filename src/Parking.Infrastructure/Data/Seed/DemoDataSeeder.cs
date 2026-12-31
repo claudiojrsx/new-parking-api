@@ -22,13 +22,14 @@ public record DemoSeedResult(bool UserCreated, string DemoUserName,
     int CafesCreated = 0, int CafesAlreadyExisted = 0,
     int BeautyStudiosCreated = 0, int BeautyStudiosAlreadyExisted = 0,
     int IceCreamShopsCreated = 0, int IceCreamShopsAlreadyExisted = 0,
+    int BakeriesCreated = 0, int BakeriesAlreadyExisted = 0,
     int StudioProfessionalsCreated = 0,
     int MenuOrderTablesCreated = 0);
 
 /// <summary>
-/// Seed de demonstração: usuário dono demo + 32 locais fictícios — 12
+/// Seed de demonstração: usuário dono demo + 34 locais fictícios — 12
 /// estacionamentos, 6 quiosques de praia, 6 bares, 2 pizzarias, 2 cafés,
-/// 2 estúdios de beleza e 2 sorveterias (nomes inventados, sem
+/// 2 estúdios de beleza, 2 sorveterias e 2 padarias (nomes inventados, sem
 /// marcas reais; os endereços de exemplo ficam em bairros de Santos, mas
 /// é só dado de demonstração — o sistema é para várias cidades) — para
 /// exercitar busca, mapa, galeria de fotos e "aberto agora" com volume de
@@ -302,6 +303,8 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
             existingByType.GetValueOrDefault(PlaceType.BeautyStudio),
             createdByType.GetValueOrDefault(PlaceType.IceCreamShop),
             existingByType.GetValueOrDefault(PlaceType.IceCreamShop),
+            createdByType.GetValueOrDefault(PlaceType.Bakery),
+            existingByType.GetValueOrDefault(PlaceType.Bakery),
             studioProfessionalsCreated, menuOrderTablesCreated);
     }
 
@@ -402,6 +405,10 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
                 "Segunda bola grátis",
                 "Na compra de uma bola no copinho ou na casquinha, mostre o " +
                 "código e a segunda bola é por conta da casa. Um cupom por pessoa.", 50),
+            (demoLots.FirstOrDefault(d => d.Spec.Type == PlaceType.Bakery).Lot,
+                "Café da manhã com pão de queijo grátis",
+                "No café da manhã completo, mostre o código e ganhe um pão " +
+                "de queijo da casa. Um cupom por pessoa, válido até as 11h.", 50),
         };
         var targetIds = targets
             .Where(t => t.Lot is not null)
@@ -481,7 +488,7 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
     /// Reservas de mesa/vaga/horário de exemplo: liga as reservas nos
     /// dois primeiros de cada tipo da lista (estacionamento 10 vagas,
     /// quiosque 8 mesas, bar 6 mesas, pizzaria 8 mesas, café 6 mesas,
-    /// estúdio de beleza 4 horários e sorveteria 6 mesas),
+    /// estúdio de beleza 4 horários, sorveteria 6 mesas e padaria 6 mesas),
     /// só onde ainda estiver desligado — local já ligado (pelo seed
     /// anterior ou pelo dono, com a capacidade que ele escolheu) fica
     /// intocado, então rodar de novo não muda nada. Nenhuma reserva
@@ -509,6 +516,7 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
                 PlaceType.Cafe => 6,
                 PlaceType.BeautyStudio => 4,
                 PlaceType.IceCreamShop => 6,
+                PlaceType.Bakery => 6,
                 _ => 6,
             };
             lot.SetReservationSettings(enabled: true, capacity);
@@ -737,6 +745,34 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
                 "Pacote especial com cabelo, unhas e sobrancelhas no mesmo " +
                 "atendimento, com vagas limitadas.",
                 oneOffDate, "09:00", "17:00");
+            yield break;
+        }
+
+        if (type == PlaceType.Bakery)
+        {
+            yield return Weekly("Café da manhã reforçado no sábado",
+                PlaceEventCategory.Promotion,
+                "Sábado tem buffet de café da manhã com pães da casa, " +
+                "frutas e suco natural até as 11h.",
+                DayOfWeek.Saturday, "07:00", "11:00");
+            yield return (position % 2) switch
+            {
+                0 => Weekly("Fornada de pão de fermentação natural",
+                    PlaceEventCategory.Other,
+                    "Quinta à tarde sai a fornada de fermentação natural, " +
+                    "enquanto durar o estoque do dia.",
+                    DayOfWeek.Thursday, "16:00", "19:00"),
+                _ => Weekly("Encomendas de bolo com desconto",
+                    PlaceEventCategory.Promotion,
+                    "Encomendas de bolo para o fim de semana fechadas até " +
+                    "quarta têm desconto especial.",
+                    DayOfWeek.Wednesday, "08:00", "18:00"),
+            };
+            yield return OneOff("Festival de pães artesanais",
+                PlaceEventCategory.Other,
+                "Degustação de pães de fermentação natural e doces da " +
+                "casa, em edição limitada.",
+                oneOffDate, "08:00", "12:00");
             yield break;
         }
 
@@ -1220,6 +1256,7 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
                     PlaceType.Cafe => weekend ? 1.3 : 1.1,
                     PlaceType.BeautyStudio => weekend ? 1.2 : 1.0,
                     PlaceType.IceCreamShop => weekend ? 1.9 : 1.0,
+                    PlaceType.Bakery => weekend ? 1.4 : 1.15,
                     _ => weekend
                         ? beachNeighborhoods.Contains(spec.Neighborhood) ? 1.9
                             : spec.Neighborhood == "Centro" ? 0.35 : 0.9
@@ -1283,7 +1320,7 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
         // Janela do dia em que cada tipo recebe movimento: estacionamento
         // em horário comercial/de praia, quiosque de dia, bar e pizzaria
         // à noite, café de manhã/tarde, estúdio em horário comercial e
-        // sorveteria da tarde até a noite.
+        // sorveteria da tarde até a noite e padaria desde cedo.
         var (firstHour, hourSpan) = placeType switch
         {
             PlaceType.BeachKiosk => (8, 12),
@@ -1292,6 +1329,7 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
             PlaceType.Cafe => (7, 12),
             PlaceType.BeautyStudio => (9, 10),
             PlaceType.IceCreamShop => (11, 11),
+            PlaceType.Bakery => (6, 13),
             _ => (7, 16),
         };
         for (var i = 0; i < count; i++)
@@ -1417,6 +1455,10 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
             (PlaceType.IceCreamShop, 4) => IceCreamFourStarComments,
             (PlaceType.IceCreamShop, 3) => IceCreamThreeStarComments,
             (PlaceType.IceCreamShop, _) => IceCreamLowStarComments,
+            (PlaceType.Bakery, 5) => BakeryFiveStarComments,
+            (PlaceType.Bakery, 4) => BakeryFourStarComments,
+            (PlaceType.Bakery, 3) => BakeryThreeStarComments,
+            (PlaceType.Bakery, _) => BakeryLowStarComments,
             (_, 5) => FiveStarComments,
             (_, 4) => FourStarComments,
             (_, 3) => ThreeStarComments,
@@ -1664,6 +1706,33 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
     [
         "Esperamos 20 minutos na fila com a loja nem tão cheia.",
         "Sorvete sem graça e preço acima das sorveterias vizinhas.",
+    ];
+
+    private static readonly string[] BakeryFiveStarComments =
+    [
+        "Pão francês saindo do forno toda hora e café da manhã caprichado. Melhor padaria do bairro.",
+        "Encomendei o bolo de aniversário e ficou perfeito, massa fofinha e entrega no horário.",
+        "Pão de fermentação natural de verdade, casca crocante. Virou parada diária antes do trabalho.",
+        "Atendimento rápido mesmo no pico da manhã e salgados sempre fresquinhos. Nota dez.",
+    ];
+
+    private static readonly string[] BakeryFourStarComments =
+    [
+        "Pães ótimos e preço justo, só a fila do café da manhã anda devagar no sábado.",
+        "Bolo de cenoura maravilhoso. Faltou opção sem glúten no dia que fui.",
+        "Ambiente agradável para tomar café, mas as mesas externas são poucas.",
+    ];
+
+    private static readonly string[] BakeryThreeStarComments =
+    [
+        "Cumpre o básico, mas no fim da tarde quase não sobra pão francês.",
+        "Preço ok, porém o café coado veio morno duas vezes.",
+    ];
+
+    private static readonly string[] BakeryLowStarComments =
+    [
+        "Encomenda atrasou quase uma hora e ninguém avisou. Decepcionante.",
+        "Pão dormido vendido como fresco no domingo de manhã.",
     ];
 
     private static readonly string[] OwnerResponsesToPraise =
@@ -2010,5 +2079,23 @@ public class DemoDataSeeder(ParkingDbContext db, IPasswordHasher passwordHasher,
             "Sorveteria de bairro na Aparecida, com açaí montado do seu jeito, potes para levar e delivery rápido na região.",
             1, LiveStatus.Quiet,
             ["açaí", "sorvete artesanal", "delivery"], 4.4),
+
+        // ----- Padarias -----
+        new(PlaceType.Bakery,
+            "Padaria Pão da Orla Exemplo", "Av. Bartolomeu de Gusmão, 180 - Aparecida, Santos/SP", "Aparecida",
+            -23.9785, -46.3085, 0m, 0m, null, null, 0, 0,
+            EveryDay("06:00", "21:00"),
+            Amenities.Breakfast | Amenities.CustomOrders | Amenities.Delivery | Amenities.Wifi | Amenities.OutdoorArea | Amenities.PetFriendly | Amenities.KidsArea | Amenities.Accessible | Amenities.Pix | Amenities.CreditCard,
+            "Padaria na Aparecida com pão francês saindo do forno ao longo do dia, café da manhã completo, encomendas de bolo e mesas na calçada.",
+            2, LiveStatus.Busy,
+            ["café da manhã", "pão artesanal", "encomendas"], 4.8),
+        new(PlaceType.Bakery,
+            "Padaria Trigo & Maré Exemplo", "Rua Oswaldo Cruz, 455 - Boqueirão, Santos/SP", "Boqueirão",
+            -23.9675, -46.3285, 0m, 0m, null, null, 0, 0,
+            Commercial("06:30", "20:00", ("07:00", "19:00")),
+            Amenities.Breakfast | Amenities.CustomOrders | Amenities.Delivery | Amenities.Wifi | Amenities.Accessible | Amenities.Pix | Amenities.CreditCard,
+            "Padaria de bairro no Boqueirão, com fermentação natural, salgados assados na hora e encomendas para festas.",
+            1, LiveStatus.Moderate,
+            ["fermentação natural", "salgados", "bolos"], 4.5),
     ];
 }

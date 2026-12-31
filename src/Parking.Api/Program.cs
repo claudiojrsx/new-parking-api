@@ -192,8 +192,8 @@ builder.Services.AddSwaggerGen(options =>
         Version = "v1",
         Description = "Backend do Maré: busca pública de estacionamentos, quiosques de praia, bares, " +
                       "pizzarias, cafés, estúdios de beleza e sorveterias " +
-                      "(sem login, /public/parking-lots — filtre por type=parking|beachKiosk|bar|pizzeria|cafe|beautyStudio|iceCreamShop " +
-                      "ou lista com OU, ex.: type=bar,pizzeria,cafe,iceCreamShop), área do dono " +
+                      "(sem login, /public/parking-lots — filtre por type=parking|beachKiosk|bar|pizzeria|cafe|beautyStudio|iceCreamShop|bakery " +
+                      "ou lista com OU, ex.: type=bar,pizzeria,cafe,iceCreamShop,bakery), área do dono " +
                       "com autenticação JWT e CRUD (/parking-lots) e conta opcional do visitante (/me: favoritos, " +
                       "cupons e avaliações sincronizados e central de alertas em /me/notifications; " +
                       "pegar cupom e avaliar aceitam JWT opcional; reservar mesa/vaga/horário exige login: " +
@@ -266,6 +266,8 @@ if (seedRequested)
                       $"{result.BeautyStudiosAlreadyExisted} já existiam.");
     Console.WriteLine($"  Sorveterias: {result.IceCreamShopsCreated} criadas, " +
                       $"{result.IceCreamShopsAlreadyExisted} já existiam.");
+    Console.WriteLine($"  Padarias: {result.BakeriesCreated} criadas, " +
+                      $"{result.BakeriesAlreadyExisted} já existiam.");
     Console.WriteLine(result.ReviewsCreated > 0
         ? $"Avaliações de exemplo geradas: {result.ReviewsCreated} avaliações fictícias dos últimos 60 dias " +
           "(só nos locais que ainda não tinham nenhuma)."

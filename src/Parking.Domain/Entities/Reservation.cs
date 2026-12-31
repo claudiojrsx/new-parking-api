@@ -59,6 +59,15 @@ public class Reservation
     public const int MaxNoteLength = 300;
     public const int MaxStatusReasonLength = 500;
 
+    /// <summary>Teto de serviços num mesmo agendamento de estúdio.</summary>
+    public const int MaxStudioServices = 10;
+
+    /// <summary>
+    /// Teto do snapshot resumido em ServiceName (nomes unidos com
+    /// " + "): 10 serviços de nome máximo cabem com folga.
+    /// </summary>
+    public const int MaxServiceNameSnapshotLength = 1000;
+
     private Reservation() { } // EF Core
 
     private Reservation(Guid parkingLotId, Guid userId, DateTime startsAtUtc,
@@ -160,6 +169,14 @@ public class Reservation
     /// <summary>É agendamento de estúdio (tem snapshot de serviço)?</summary>
     public bool IsStudioBooking => ServiceName is not null;
 
+    /// <summary>
+    /// Serviços do agendamento de estúdio, um snapshot por serviço na
+    /// ordem escolhida (vazio na reserva genérica). As colunas
+    /// ServiceId/ServiceName/ServiceDurationMinutes/ServicePrice são
+    /// o resumo legado: primeiro serviço, nomes unidos e totais.
+    /// </summary>
+    public List<ReservationServiceItem> Services { get; private set; } = [];
+
     public ParkingLot? ParkingLot { get; private set; }
     public User? User { get; private set; }
     public MenuItem? Service { get; private set; }
@@ -202,17 +219,34 @@ public class Reservation
     }
 
     /// <summary>
-    /// Agendamento de estúdio de beleza: duração é a do serviço
-    /// (5–480, fora da lista genérica 60–240), partySize é sempre 1
-    /// (um cliente por horário com o profissional) e o status nasce
-    /// confirmed quando o estúdio confirma automaticamente, senão
-    /// pending para o dono decidir. Grade/bloqueio/sobreposição são
-    /// regras da Application (com lock do local); aqui ficam as
-    /// invariantes do registro e dos snapshots.
+    /// Agendamento de estúdio de beleza com UM serviço (atalho do
+    /// desenho original; o fluxo atual aceita vários — ver a
+    /// sobrecarga com lista).
     /// </summary>
     public static Reservation CreateStudioBooking(Guid parkingLotId, Guid userId,
         DateTime startsAtUtc, Guid serviceId, string serviceName,
         int serviceDurationMinutes, decimal servicePrice,
+        Guid professionalId, string professionalName,
+        bool autoConfirm, string? phone, string? note, DateTime nowUtc) =>
+        CreateStudioBooking(parkingLotId, userId, startsAtUtc,
+            [new StudioBookingServiceSnapshot(serviceId, serviceName,
+                serviceDurationMinutes, servicePrice)],
+            professionalId, professionalName, autoConfirm, phone, note, nowUtc);
+
+    /// <summary>
+    /// Agendamento de estúdio de beleza com 1..N serviços no mesmo
+    /// atendimento (corte + barba): a duração do intervalo é a SOMA
+    /// das durações, o preço gravado é o total e cada serviço ganha
+    /// seu snapshot em <see cref="Services"/>, na ordem escolhida.
+    /// partySize é sempre 1 (um cliente por horário com o
+    /// profissional) e o status nasce confirmed quando o estúdio
+    /// confirma automaticamente, senão pending. Grade/bloqueio/
+    /// sobreposição são regras da Application (com lock do local);
+    /// aqui ficam as invariantes do registro e dos snapshots.
+    /// </summary>
+    public static Reservation CreateStudioBooking(Guid parkingLotId, Guid userId,
+        DateTime startsAtUtc,
+        IReadOnlyList<StudioBookingServiceSnapshot> services,
         Guid professionalId, string professionalName,
         bool autoConfirm, string? phone, string? note, DateTime nowUtc)
     {
@@ -220,13 +254,27 @@ public class Reservation
             throw new DomainException("Local é obrigatório.");
         if (userId == Guid.Empty)
             throw new DomainException("Conta visitante é obrigatória.");
-        if (serviceId == Guid.Empty)
-            throw new DomainException("Serviço é obrigatório.");
+        if (services is null || services.Count == 0)
+            throw new DomainException(
+                "Escolha pelo menos um serviço para agendar.");
+        if (services.Count > MaxStudioServices)
+            throw new DomainException(
+                $"Um agendamento pode ter no máximo {MaxStudioServices} serviços.");
+        if (services.Select(service => service.ServiceId).Distinct().Count()
+            != services.Count)
+            throw new DomainException(
+                "O mesmo serviço não pode entrar duas vezes no agendamento.");
         if (professionalId == Guid.Empty)
             throw new DomainException("Profissional é obrigatório.");
-        MenuItem.ValidateDuration(serviceDurationMinutes);
-        var trimmedService = TrimOrNull(serviceName)
-            ?? throw new DomainException("Nome do serviço é obrigatório.");
+        var snapshots = services.Select(service =>
+        {
+            if (service.ServiceId == Guid.Empty)
+                throw new DomainException("Serviço é obrigatório.");
+            MenuItem.ValidateDuration(service.DurationMinutes);
+            var name = TrimOrNull(service.Name)
+                ?? throw new DomainException("Nome do serviço é obrigatório.");
+            return service with { Name = name };
+        }).ToList();
         var trimmedProfessional = TrimOrNull(professionalName)
             ?? throw new DomainException("Nome do profissional é obrigatório.");
         var trimmedPhone = TrimOrNull(phone);
@@ -238,13 +286,24 @@ public class Reservation
             throw new DomainException(
                 $"A observação deve ter no máximo {MaxNoteLength} caracteres.");
 
+        var totalDuration = snapshots.Sum(service => service.DurationMinutes);
+        var totalPrice = snapshots.Sum(service => service.Price);
+        var summaryName = string.Join(" + ",
+            snapshots.Select(service => service.Name));
         var starts = AsUtc(startsAtUtc);
         var created = new Reservation(parkingLotId, userId, starts,
-            starts.AddMinutes(serviceDurationMinutes), partySize: 1,
+            starts.AddMinutes(totalDuration), partySize: 1,
             trimmedPhone, trimmedNote, AsUtc(nowUtc),
             autoConfirm ? StatusConfirmed : StatusPending,
-            serviceId, professionalId, trimmedService,
-            serviceDurationMinutes, servicePrice, trimmedProfessional);
+            snapshots[0].ServiceId, professionalId, summaryName,
+            totalDuration, totalPrice, trimmedProfessional);
+        for (var index = 0; index < snapshots.Count; index++)
+        {
+            var snapshot = snapshots[index];
+            created.Services.Add(new ReservationServiceItem(
+                created.Id, snapshot.ServiceId, snapshot.Name,
+                snapshot.DurationMinutes, snapshot.Price, index));
+        }
         if (autoConfirm)
             created.DecidedAtUtc = created.CreatedAtUtc;
         return created;

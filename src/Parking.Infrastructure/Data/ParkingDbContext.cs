@@ -45,6 +45,8 @@ public abstract class ParkingDbContext(DbContextOptions options) : DbContext(opt
     public DbSet<PlaceEvent> PlaceEvents => Set<PlaceEvent>();
     public DbSet<PointTransaction> PointTransactions => Set<PointTransaction>();
     public DbSet<Reservation> Reservations => Set<Reservation>();
+    public DbSet<ReservationServiceItem> ReservationServices =>
+        Set<ReservationServiceItem>();
     public DbSet<PushSubscription> PushSubscriptions => Set<PushSubscription>();
     public DbSet<StudioProfessional> StudioProfessionals => Set<StudioProfessional>();
     public DbSet<StudioProfessionalService> StudioProfessionalServices =>
@@ -141,6 +143,14 @@ public abstract class ParkingDbContext(DbContextOptions options) : DbContext(opt
                 .HasOne(r => r.Professional)
                 .WithMany()
                 .HasForeignKey(r => r.ProfessionalId)
+                .OnDelete(DeleteBehavior.Restrict);
+            // Idem para os itens do agendamento (vários serviços):
+            // local → reserva → item em cascade + local → categoria →
+            // serviço → item em set null seria multiple cascade paths.
+            modelBuilder.Entity<ReservationServiceItem>()
+                .HasOne(item => item.MenuItem)
+                .WithMany()
+                .HasForeignKey(item => item.MenuItemId)
                 .OnDelete(DeleteBehavior.Restrict);
         }
 

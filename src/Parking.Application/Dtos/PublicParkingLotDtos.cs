@@ -11,7 +11,7 @@ namespace Parking.Application.Dtos;
 /// </summary>
 public record PublicParkingLotResponse(
     Guid Id,
-    /// <summary>Tipo do local: "parking", "beachKiosk", "bar", "pizzeria", "cafe", "beautyStudio" ou "iceCreamShop".</summary>
+    /// <summary>Tipo do local: "parking", "beachKiosk", "bar", "pizzeria", "cafe", "beautyStudio", "iceCreamShop" ou "bakery".</summary>
     string Type,
     string Name,
     string Address,

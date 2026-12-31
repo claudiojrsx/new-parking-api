@@ -45,7 +45,9 @@ public class ParkingLotsController(ParkingLotService parkingLotService,
     /// kidsArea, accessible, pix, creditCard; beautyStudio: onlineBooking,
     /// onSiteParking, accessible, wifi, pix, creditCard; iceCreamShop:
     /// selfService, acai, delivery, outdoorArea, petFriendly, kidsArea,
-    /// accessible, wifi, pix, creditCard) — código
+    /// accessible, wifi, pix, creditCard; bakery: breakfast, customOrders,
+    /// delivery, wifi, outdoorArea, petFriendly, kidsArea, accessible, pix,
+    /// creditCard) — código
     /// incompatível é 400 nomeando.
     /// </summary>
     [HttpPost]

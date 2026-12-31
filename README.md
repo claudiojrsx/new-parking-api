@@ -4,7 +4,7 @@
 
 Backend do **Maré**, plataforma de descoberta e gestão de **locais** para
 várias cidades — **estacionamentos, quiosques de praia, bares, pizzarias,
-cafés, estúdios de beleza e sorveterias** (campo
+cafés, estúdios de beleza, sorveterias e padarias** (campo
 `type`): **busca pública com mapa** (sem login) e **área do dono** com
 autenticação JWT, CRUD dos locais, preços/vagas (estacionamento) ou faixa de
 preço/movimento ao vivo (demais tipos), **galeria de fotos** (até 8, a
@@ -231,7 +231,7 @@ para cair no ponto correto do mapa. Para ver só um tipo:
 | GET | `/public/parking-lots/by-ids?ids=id1,id2` | — | Ativos de uma lista de ids (favoritos do aparelho; máx. 100, na ordem pedida) |
 | GET | `/public/parking-lots/{id}/menu` | — | Cardápio/serviços público (estacionamento/inativo/inexistente = 404) |
 | GET | `/public/parking-lots/{id}/weather` | — | Clima e condição do mar do quiosque (Open-Meteo, cache ~30 min; só quiosque ativo/aprovado, resto = 404; duas fontes fora = 503) — seção **Clima e condição do mar no quiosque** |
-| GET | `/public/parking-lots/{id}/night-plan?radiusKm=&limit=` | — | **Noite completa**: estacionamentos perto do destino (bar/quiosque/pizzaria/café/estúdio/sorveteria), ranqueados (aberto agora + vaga conhecida, distância, cupom/reserva) — seção **Noite completa** |
+| GET | `/public/parking-lots/{id}/night-plan?radiusKm=&limit=` | — | **Noite completa**: estacionamentos perto do destino (bar/quiosque/pizzaria/café/estúdio/sorveteria/padaria), ranqueados (aberto agora + vaga conhecida, distância, cupom/reserva) — seção **Noite completa** |
 | GET | `/public/parking-lots/{id}/events` | — | Agenda pública de eventos: ocorrências dos ativos em 14 dias (hoje até hoje+13, America/Sao_Paulo; a de ontem ainda rolando entra) — seção **Agenda de eventos e happy hour** |
 | GET | `/public/parking-lots/{id}/coupons` | — | Campanhas de cupom ativas na janela (esgotada marcada `exhausted`) — seção **Cupons** |
 | POST | `/public/parking-lots/{id}/coupons/{campaignId}/claim` | — ou Bearer (header `X-Device-Token`) | Pega um cupom (um por aparelho/campanha; logado, um por conta e vincula — seção **Conta do visitante**; recompensa com `pointsCost` exige login e saldo — seção **Pontos e fidelidade**) |
@@ -910,9 +910,9 @@ Storage__S3__Region=auto                            # no R2 é sempre "auto" (pa
 ## Seed de locais de exemplo
 
 Para ver busca, mapa, galeria e "aberto agora" com volume, há um seed de
-demonstração com **32 locais fictícios — 12 estacionamentos, 6 quiosques de
-praia, 6 bares, 2 pizzarias, 2 cafés, 2 estúdios de beleza e
-2 sorveterias** (nomes
+demonstração com **34 locais fictícios — 12 estacionamentos, 6 quiosques de
+praia, 6 bares, 2 pizzarias, 2 cafés, 2 estúdios de beleza,
+2 sorveterias e 2 padarias** (nomes
 inventados, sem marcas reais; os endereços de
 exemplo ficam em bairros de Santos — Gonzaga, Boqueirão, Centro, Vila
 Mathias, Encruzilhada, Ponta da Praia, Aparecida, Embaré, José Menino e
@@ -951,7 +951,7 @@ dos últimos 30 dias (funil coerente, incluindo aberturas de cardápio
 `menuView` nos locais com cardápio/serviços e `cameraView` onde há câmera
 pública; fins de semana mais fortes na praia, nos quiosques, bares e
 pizzarias e sorveterias), os **cardápios fictícios** dos 6 quiosques,
-6 bares, 2 pizzarias, 2 cafés e 2 sorveterias e as **listas de
+6 bares, 2 pizzarias, 2 cafés, 2 sorveterias e 2 padarias e as **listas de
 serviços** dos 2 estúdios
 (categorias típicas do perfil de cada um, 9–17 itens por local com
 nomes, descrições e preços plausíveis, 2–3 destaques, um esgotado em
@@ -3472,3 +3472,77 @@ confirmar em Pedidos; dividir outro pedido em 3 e confirmar parte a
 parte; zerar o estoque do item finito pedindo as 12 unidades em dois
 pedidos e ver o esgotado, cancelar e ver o estoque voltar; com dono Plus,
 conferir 403 ao ligar a comanda/Pix.
+
+## Vários serviços num agendamento + tipo padaria (30/12/2026)
+
+**Vários serviços na agenda de estúdio** (pedido do Claudio: corte +
+barba no mesmo atendimento). O cliente escolhe **1 a 10 serviços**;
+duração total = soma das durações, preço total = soma dos preços, e a
+grade só oferece profissional que **atende todos** os serviços
+escolhidos ("qualquer profissional" segue a mesma regra). Modelo:
+tabela filha **`ReservationServices`** — um item por serviço com
+snapshot (nome, duração, preço, ordem; FK do item para o serviço do
+cardápio é `SET NULL`/desvínculo, snapshot fica) — e as colunas
+legadas de `Reservations` viram o resumo compatível (`serviceId` =
+primeiro, `serviceName` = nomes unidos com " + ", duração/preço =
+totais), então telas e avisos antigos continuam lendo certo.
+Contrato: `CreateReservationRequest` ganha **`serviceIds`** (o
+`serviceId` único antigo continua valendo; os dois juntos: a lista
+manda e o `serviceId` precisa estar nela, senão 400);
+`ReservationResponse` ganha **`services`** (lista de snapshots na
+ordem; vazia na reserva genérica; agendamento antigo sem itens
+sintetiza 1 item do snapshot legado); a grade aceita
+`?serviceIds=id1,id2` (e o `?serviceId=` antigo) e responde
+`serviceIds` + `totalPrice` com `durationMinutes` = total. Validações
+400 em português: lista vazia, repetido, mais de 10, serviço fora do
+catálogo/esgotado, profissional que não atende todos. Lock da linha
+do local e reconferência na transação intactos (concorrência pelo
+mesmo horário com vários serviços: só um entra). Remarcar mantém os
+serviços e exige profissional que atenda todos. Avisos citam os
+serviços e o total ("Total: R$ X", omitido se zero/consultar).
+**Migration `AddStudioBookingMultipleServices`** nos dois providers
+(SQL Server `20261231002424`, PostgreSQL `20261231002448`; scripts
+idempotentes `database/AddStudioBookingMultipleServices.sql` e
+`database/PostgresAddStudioBookingMultipleServices.sql`): cria
+`ReservationServices`, alarga `Reservations.ServiceName` para 1000 e
+faz **backfill** — agendamento antigo ganha 1 item a partir do
+snapshot legado. Roda na subida no Render, sem variável nova.
+
+**Tipo padaria** (`"bakery"`), oitavo tipo, comportamento de comida
+igual café/bar: cardápio, comanda digital, cupons, agenda de
+eventos, reserva de mesa, movimento, faixa de preço e destino da
+Noite completa. Entra no grupo da busca
+`type=bar,pizzeria,cafe,iceCreamShop,bakery`. Comodidades próprias:
+`breakfast` (café da manhã) e `customOrders` (encomendas) — bits
+novos 24/25 na flag — mais `delivery`, `wifi`, `outdoorArea`,
+`petFriendly`, `kidsArea`, `accessible`, `pix`, `creditCard`.
+Solicitação de dono novo aceita padaria. **Sem migration**: tipo é
+texto e comodidade é flag inteira (`has-pending-model-changes`
+limpo nos dois providers). Seed ganha **2 padarias fictícias**
+(34 locais no total) com cardápio, cupom, eventos, avaliações e
+reserva de mesa ligada.
+
+**Verificação desta etapa** (PostgreSQL real descartável, HTTP de
+verdade, 40/40): vários serviços (grade com soma de duração/preço e
+só profissional que atende todos, profissional parcial pedido = 400,
+agendar 2 serviços com snapshots e totais, dono vê a lista,
+concorrência 6 pedidos no mesmo horário = 1 entra, compatibilidade
+`serviceId` único, `serviceId` fora da lista = 400, remarcar mantém
+serviços/duração, gating dono Plus = grade 400 e agendar 403) e
+padaria (busca `type=bakery` traz as 2 do seed, grupo Comer e beber
+inclui, detalhe com comodidades próprias e cardápio, comanda
+elegível, Noite completa com destino padaria, dono cria padaria,
+comodidade incompatível = 400, solicitação de dono como padaria,
+reserva de mesa), seed idempotente (2ª vez: 0 criados, 34 já
+existiam) e preflight CORS. **Não testado**: SQL Server real (só
+migration gerada + `has-pending-model-changes` limpo nos dois
+providers), produção/Render/Neon e o front.
+
+Preserve seu `appsettings.Development.json`, `wwwroot/uploads`,
+`.gitignore` e `render.yaml` ao substituir a pasta; commit/push nos
+dois repositórios (a migration roda na subida no Render). Roteiro de
+teste: numa barbearia/estúdio com agenda ligada, escolher 2 serviços
+(ex.: corte + barba) e conferir duração/preço somados, grade só com
+quem atende os dois e resumo antes de confirmar; na busca, aba
+Comer e beber → chip Padarias (as 2 de exemplo só existem no seed
+local; padarias reais entram depois da publicação).

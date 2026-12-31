@@ -816,6 +816,12 @@ public interface IReservationRepository
     void Add(Reservation reservation);
 
     /// <summary>
+    /// Marca um item de serviço do agendamento como inserção via
+    /// DbSet (filho novo com Id preenchido, mesma lição da reserva).
+    /// </summary>
+    void AddServiceItem(ReservationServiceItem item);
+
+    /// <summary>
     /// Trava a linha do local até o fim da transação (SELECT ... FOR
     /// UPDATE no Postgres, UPDLOCK, ROWLOCK no SQL Server), no mesmo
     /// padrão do lock de campanha: serializa pedidos simultâneos do

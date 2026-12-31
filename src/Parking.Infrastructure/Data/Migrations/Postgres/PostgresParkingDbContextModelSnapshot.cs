@@ -1244,8 +1244,8 @@ namespace Parking.Infrastructure.Data.Migrations.Postgres
                         .HasColumnType("uuid");
 
                     b.Property<string>("ServiceName")
-                        .HasMaxLength(80)
-                        .HasColumnType("character varying(80)");
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
 
                     b.Property<decimal?>("ServicePrice")
                         .HasPrecision(10, 2)
@@ -1282,6 +1282,42 @@ namespace Parking.Infrastructure.Data.Migrations.Postgres
                     b.HasIndex("ParkingLotId", "Status", "StartsAtUtc");
 
                     b.ToTable("Reservations", (string)null);
+                });
+
+            modelBuilder.Entity("Parking.Domain.Entities.ReservationServiceItem", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("DurationMinutes")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid?>("MenuItemId")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Price")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("numeric(10,2)");
+
+                    b.Property<Guid>("ReservationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ServiceName")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MenuItemId");
+
+                    b.HasIndex("ReservationId", "SortOrder");
+
+                    b.ToTable("ReservationServices", (string)null);
                 });
 
             modelBuilder.Entity("Parking.Domain.Entities.Review", b =>
@@ -2023,6 +2059,24 @@ namespace Parking.Infrastructure.Data.Migrations.Postgres
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("Parking.Domain.Entities.ReservationServiceItem", b =>
+                {
+                    b.HasOne("Parking.Domain.Entities.MenuItem", "MenuItem")
+                        .WithMany()
+                        .HasForeignKey("MenuItemId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("Parking.Domain.Entities.Reservation", "Reservation")
+                        .WithMany("Services")
+                        .HasForeignKey("ReservationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("MenuItem");
+
+                    b.Navigation("Reservation");
+                });
+
             modelBuilder.Entity("Parking.Domain.Entities.Review", b =>
                 {
                     b.HasOne("Parking.Domain.Entities.ParkingLot", "ParkingLot")
@@ -2179,6 +2233,11 @@ namespace Parking.Infrastructure.Data.Migrations.Postgres
                     b.Navigation("PriceTable");
 
                     b.Navigation("WeeklyHours");
+                });
+
+            modelBuilder.Entity("Parking.Domain.Entities.Reservation", b =>
+                {
+                    b.Navigation("Services");
                 });
 
             modelBuilder.Entity("Parking.Domain.Entities.StudioProfessional", b =>

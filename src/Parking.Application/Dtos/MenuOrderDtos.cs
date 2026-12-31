@@ -5,7 +5,7 @@ namespace Parking.Application.Dtos;
 /// adicionais por item, estoque finito opcional, Pix MANUAL sem PSP
 /// (copia-e-cola do dono, confirmação manual) e divisão da conta.
 /// Tipos com comida: beachKiosk, bar, pizzeria, cafe
-/// e iceCreamShop. Recurso Pro/Multi do dono
+/// iceCreamShop e bakery. Recurso Pro/Multi do dono
 /// (planFeatures.menuOrdering): ligar/configurar/aceitar exige Pro;
 /// desligar, listar e concluir pedido em aberto é sempre permitido.
 /// </summary>

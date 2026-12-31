@@ -12,12 +12,14 @@ public class ReservationRepository(ParkingDbContext db) : IReservationRepository
         db.Reservations
             .Include(r => r.ParkingLot)
             .Include(r => r.User)
+            .Include(r => r.Services)
             .FirstOrDefaultAsync(r => r.Id == id, cancellationToken);
 
     public async Task<IReadOnlyList<Reservation>> ListByUserAsync(Guid userId,
         CancellationToken cancellationToken = default) =>
         await db.Reservations
             .Include(r => r.ParkingLot)
+            .Include(r => r.Services)
             .Where(r => r.UserId == userId)
             .ToListAsync(cancellationToken);
 
@@ -26,6 +28,7 @@ public class ReservationRepository(ParkingDbContext db) : IReservationRepository
         await db.Reservations
             .Include(r => r.ParkingLot)
             .Include(r => r.User)
+            .Include(r => r.Services)
             .Where(r => r.ParkingLotId == parkingLotId)
             .ToListAsync(cancellationToken);
 
@@ -79,6 +82,7 @@ public class ReservationRepository(ParkingDbContext db) : IReservationRepository
         await db.Reservations
             .AsNoTracking()
             .Include(r => r.ParkingLot)
+            .Include(r => r.Services)
             .Where(r => r.UserId == userId
                         && r.Status == Reservation.StatusConfirmed
                         && r.ServiceName != null
@@ -88,6 +92,9 @@ public class ReservationRepository(ParkingDbContext db) : IReservationRepository
             .ToListAsync(cancellationToken);
 
     public void Add(Reservation reservation) => db.Reservations.Add(reservation);
+
+    public void AddServiceItem(ReservationServiceItem item) =>
+        db.ReservationServices.Add(item);
 
     public async Task<bool> LockLotAsync(Guid parkingLotId,
         CancellationToken cancellationToken = default)

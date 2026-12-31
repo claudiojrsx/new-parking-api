@@ -153,11 +153,18 @@ public record StudioSlotResponse(
 
 /// <summary>
 /// Grade de horários livres de um dia
-/// (GET /public/parking-lots/{id}/studio-booking/slots?serviceId=&amp;professionalId=&amp;date=YYYY-MM-DD).
-/// date é o dia local (America/Sao_Paulo) do início do slot.
+/// (GET /public/parking-lots/{id}/studio-booking/slots?serviceIds=id1,id2&amp;professionalId=&amp;date=YYYY-MM-DD;
+/// serviceId= sozinho continua valendo para cliente antigo).
+/// date é o dia local (America/Sao_Paulo) do início do slot;
+/// durationMinutes é a duração TOTAL (soma dos serviços) e
+/// totalPrice o preço total (0 em algum serviço = "consultar" nele;
+/// o total soma o que tem preço). serviceId é o primeiro da lista,
+/// para compatibilidade.
 /// </summary>
 public record StudioSlotsResponse(
     string Date,
     Guid ServiceId,
     int DurationMinutes,
-    IReadOnlyList<StudioSlotResponse> Slots);
+    IReadOnlyList<StudioSlotResponse> Slots,
+    IReadOnlyList<Guid>? ServiceIds = null,
+    decimal TotalPrice = 0);

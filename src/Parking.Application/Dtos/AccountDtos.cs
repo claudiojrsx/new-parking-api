@@ -7,7 +7,7 @@ namespace Parking.Application.Dtos;
 /// Validação no servidor (400 { error } em português): nome do
 /// estabelecimento de 2 a 120 caracteres, cidade de 2 a 80, telefone de 8
 /// a 20 caracteres e placeType "parking", "beachKiosk", "bar",
-/// "pizzeria", "cafe", "beautyStudio" ou "iceCreamShop". Campos
+/// "pizzeria", "cafe", "beautyStudio", "iceCreamShop" ou "bakery". Campos
 /// anuláveis de propósito: quem valida e monta a mensagem é o serviço,
 /// não o model binding.
 /// </summary>

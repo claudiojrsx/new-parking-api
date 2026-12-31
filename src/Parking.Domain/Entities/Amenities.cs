@@ -56,4 +56,9 @@ public enum Amenities
     SelfService = 1 << 22,
     /// <summary>Açaí no cardápio (sorveteria).</summary>
     Acai = 1 << 23,
+    // Padaria.
+    /// <summary>Café da manhã servido no local (padaria).</summary>
+    Breakfast = 1 << 24,
+    /// <summary>Encomendas de bolos/pães para festas (padaria).</summary>
+    CustomOrders = 1 << 25,
 }

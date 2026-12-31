@@ -88,12 +88,14 @@ public class ReservationService(
         var lot = await parkingLots.GetActiveByIdAsync(placeId, cancellationToken)
             ?? throw new NotFoundException("Local não encontrado.");
 
-        // Agenda de verdade do estúdio: com serviceId, o pedido é
-        // agendamento (duração do serviço, profissional, grade) e quem
-        // resolve é o StudioBookingService. Estúdio com a agenda ligada
-        // e SEM serviceId não cai na reserva genérica: 400 pedindo o
-        // serviço. Sem agenda (ou outro tipo), genérico intacto.
-        if (request.ServiceId is not null)
+        // Agenda de verdade do estúdio: com serviceId/serviceIds, o
+        // pedido é agendamento (duração somada dos serviços,
+        // profissional que atende todos, grade) e quem resolve é o
+        // StudioBookingService. Estúdio com a agenda ligada e SEM
+        // serviço não cai na reserva genérica: 400 pedindo o serviço.
+        // Sem agenda (ou outro tipo), genérico intacto.
+        if (request.ServiceId is not null
+            || request.ServiceIds is { Count: > 0 })
             return await studioBooking.CreateBookingAsync(
                 userId, placeId, request, cancellationToken);
         if (request.ProfessionalId is not null)
@@ -103,8 +105,8 @@ public class ReservationService(
         if (lot.Type == PlaceType.BeautyStudio
             && lot.ReservationsEnabled && lot.StudioBookingEnabled)
             throw new ValidationException(
-                "Este estúdio trabalha com agenda por serviço: escolha um " +
-                "serviço e um horário da grade para agendar.");
+                "Este estúdio trabalha com agenda por serviço: escolha " +
+                "um ou mais serviços e um horário da grade para agendar.");
 
         var fields = ParseCreateRequest(request, now);
         // Trava de plano do pedido NOVO: exige dono Plus ou acima,

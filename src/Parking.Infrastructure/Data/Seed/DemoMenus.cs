@@ -632,5 +632,59 @@ internal static class DemoMenus
                 ]),
             ],
 
+
+            // ----- Padarias -----
+
+            ["Padaria Pão da Orla Exemplo"] =
+            [
+                new("Pães",
+                [
+                    new("Pão francês (unidade)", "Sai do forno ao longo do dia, casca crocante.", 1.20m, Featured: true, Photo: true),
+                    new("Pão de fermentação natural 500 g", "Fermentação lenta de 24 horas, miolo macio.", 18.00m, Featured: true),
+                    new("Pão de queijo (unidade)", "Queijo meia-cura, assado na hora.", 4.50m),
+                    new("Baguete artesanal", "Para acompanhar sopas e tábuas de frios.", 9.00m),
+                ]),
+                new("Café da manhã",
+                [
+                    new("Café da manhã completo", "Pães da casa, frios, frutas, suco natural e café coado.", 34.90m, Featured: true, Photo: true),
+                    new("Misto quente no pão francês", "Presunto e queijo prensados na chapa.", 14.00m),
+                    new("Café coado", "Passado na hora, xícara de 200 ml.", 7.00m),
+                    new("Suco natural de laranja", "Feito na hora, 400 ml.", 12.00m),
+                ]),
+                new("Salgados e doces",
+                [
+                    new("Coxinha de frango", "Massa de batata, frango desfiado temperado.", 9.50m, Photo: true),
+                    new("Bolo de cenoura com chocolate (fatia)", "Cobertura generosa de chocolate meio amargo.", 11.00m, Featured: true),
+                    new("Sonho de creme", "Recheio de creme de baunilha, açúcar por cima.", 8.50m),
+                ]),
+                new("Encomendas",
+                [
+                    new("Bolo de aniversário (kg)", "Sabores clássicos, encomenda com 48 horas de antecedência.", 85.00m),
+                    new("Kit festa salgados (cento)", "Coxinha, bolinha de queijo e risoles assados.", 120.00m, Available: false),
+                ]),
+            ],
+
+            ["Padaria Trigo & Maré Exemplo"] =
+            [
+                new("Pães",
+                [
+                    new("Pão francês (unidade)", "Fornadas de manhã e no fim da tarde.", 1.10m, Featured: true, Photo: true),
+                    new("Pão integral com grãos 400 g", "Linhaça, girassol e aveia na massa.", 14.50m),
+                    new("Croissant de manteiga", "Folhado artesanal, dourado na hora.", 10.00m, Featured: true),
+                ]),
+                new("Café da manhã",
+                [
+                    new("Combo café + pão na chapa", "Café coado e pão francês com manteiga na chapa.", 13.90m, Featured: true, Photo: true),
+                    new("Tapioca de queijo coalho", "Feita na hora, com manteiga de garrafa.", 16.00m),
+                    new("Café com leite", "Metade café, metade leite vaporizado.", 10.00m),
+                ]),
+                new("Doces e encomendas",
+                [
+                    new("Bolo de fubá com goiabada (fatia)", "Receita da casa, goiabada cascão.", 9.00m),
+                    new("Bolo de aniversário (kg)", "Encomenda com 48 horas, vários recheios.", 80.00m),
+                    new("Torta de limão (fatia)", "Base crocante e merengue maçaricado.", 13.00m, Available: false),
+                ]),
+            ],
+
         };
 }

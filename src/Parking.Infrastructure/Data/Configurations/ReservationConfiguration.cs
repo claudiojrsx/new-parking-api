@@ -31,8 +31,10 @@ public class ReservationConfiguration : IEntityTypeConfiguration<Reservation>
         // Agendamento de estúdio: FKs opcionais + snapshots (nome/
         // duração/preço/profissional no ato). Reserva genérica: tudo
         // null. Preço snapshot decimal(10,2), como o do serviço.
+        // ServiceName é o resumo (nomes unidos com " + " quando há
+        // vários serviços): coluna maior que o nome de um serviço só.
         builder.Property(r => r.ServiceName)
-            .HasMaxLength(MenuItem.MaxNameLength);
+            .HasMaxLength(Reservation.MaxServiceNameSnapshotLength);
         builder.Property(r => r.ServiceDurationMinutes);
         builder.Property(r => r.ServicePrice).HasPrecision(10, 2);
         builder.Property(r => r.ProfessionalName)

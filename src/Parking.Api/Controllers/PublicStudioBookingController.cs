@@ -11,7 +11,7 @@ namespace Parking.Api.Controllers;
 /// antecedência) e a grade de horários livres de um dia. Só estúdio
 /// público — outro tipo, inativo ou não aprovado é 404. O agendamento
 /// em si exige conta e vai pelo POST /public/parking-lots/{id}/
-/// reservations com serviceId (ver PublicReservationsController).
+/// reservations com serviceId/serviceIds (ver PublicReservationsController).
 /// </summary>
 [ApiController]
 [AllowAnonymous]
@@ -36,12 +36,15 @@ public class PublicStudioBookingController(StudioBookingService studioBooking)
         Ok(await studioBooking.GetPublicBookingAsync(id, cancellationToken));
 
     /// <summary>
-    /// Horários livres: ?serviceId=&amp;professionalId=&amp;date=YYYY-MM-DD
-    /// (dia local America/Sao_Paulo do início). Sem professionalId =
-    /// qualquer profissional que atende (um slot por início, o livre
-    /// de menor sortOrder). Devolve { date, serviceId,
-    /// durationMinutes, slots: [{ startsAtUtc, endsAtUtc,
-    /// professionalId, professionalName }] }. Agenda indisponível,
+    /// Horários livres: ?serviceIds=id1,id2&amp;professionalId=&amp;date=YYYY-MM-DD
+    /// (dia local America/Sao_Paulo do início; vários serviços somam
+    /// a duração e só entra profissional que atende todos).
+    /// ?serviceId= sozinho continua valendo (cliente antigo). Sem
+    /// professionalId = qualquer profissional que atende (um slot por
+    /// início, o livre de menor sortOrder). Devolve { date, serviceId
+    /// (primeiro), serviceIds, durationMinutes (total), totalPrice,
+    /// slots: [{ startsAtUtc, endsAtUtc, professionalId,
+    /// professionalName }] }. Agenda indisponível,
     /// serviço/profissional inválido ou data fora da janela (passado
     /// ou além de 30 dias): 400 { error } em português.
     /// </summary>
@@ -51,8 +54,37 @@ public class PublicStudioBookingController(StudioBookingService studioBooking)
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<StudioSlotsResponse>> GetSlots(
         Guid id, [FromQuery] Guid? serviceId,
+        [FromQuery] string[]? serviceIds,
         [FromQuery] Guid? professionalId, [FromQuery] string? date,
         CancellationToken cancellationToken) =>
         Ok(await studioBooking.GetPublicSlotsAsync(
-            id, serviceId, professionalId, date, cancellationToken));
+            id, ParseServiceIds(serviceId, serviceIds), professionalId, date,
+            cancellationToken));
+
+    /// <summary>
+    /// serviceIds vem como "id1,id2" (e/ou repetido na query);
+    /// serviceId sozinho é o cliente antigo. Id malformado vira lista
+    /// vazia e o serviço responde o 400 em português.
+    /// </summary>
+    private static IReadOnlyList<Guid> ParseServiceIds(
+        Guid? serviceId, string[]? serviceIds)
+    {
+        var parsed = new List<Guid>();
+        foreach (var raw in serviceIds ?? [])
+        {
+            foreach (var part in raw.Split(',',
+                         StringSplitOptions.RemoveEmptyEntries
+                         | StringSplitOptions.TrimEntries))
+            {
+                if (!Guid.TryParse(part, out var parsedId))
+                    return [];
+                parsed.Add(parsedId);
+            }
+        }
+        if (parsed.Count > 0)
+            return parsed;
+        return serviceId is { } single && single != Guid.Empty
+            ? [single]
+            : [];
+    }
 }

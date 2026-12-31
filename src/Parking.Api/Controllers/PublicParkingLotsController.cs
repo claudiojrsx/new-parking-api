@@ -107,9 +107,9 @@ public class PublicParkingLotsController(
     /// <summary>
     /// Lista locais ativos de todos os tipos. Todos os parâmetros são
     /// opcionais: type (parking, beachKiosk, bar, pizzeria, cafe,
-    /// beautyStudio ou iceCreamShop; omitido, vazio ou all = todos; ou
+    /// beautyStudio, iceCreamShop ou bakery; omitido, vazio ou all = todos; ou
     /// lista separada por vírgula com lógica OU entre tipos, ex.:
-    /// type=bar,pizzeria,cafe,iceCreamShop — item inválido/vazio é 400,
+    /// type=bar,pizzeria,cafe,iceCreamShop,bakery — item inválido/vazio é 400,
     /// duplicados são deduplicados), search (nome/endereço/bairro/descrição/
     /// etiquetas, sem diferenciar acentos), neighborhood,
     /// latitude+longitude (juntas; ordena por distância e preenche

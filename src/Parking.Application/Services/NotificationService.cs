@@ -320,6 +320,7 @@ public class NotificationService(
                       $"{reservation.ProfessionalName} para " +
                       $"{FormatWhen(reservation.StartsAtUtc)} " +
                       $"({reservation.DurationMinutes} min) em {lot.Name}." +
+                      StudioTotalSuffix(reservation) +
                       (reservation.Status == Reservation.StatusConfirmed
                           ? " Já está confirmado (confirmação automática)."
                           : " Confirme ou recuse em Reservas.")
@@ -359,8 +360,8 @@ public class NotificationService(
                 ? $"Seu agendamento de {reservation.ServiceName} com " +
                   $"{reservation.ProfessionalName} em {lot.Name} para " +
                   $"{FormatWhen(reservation.StartsAtUtc)} " +
-                  $"({reservation.DurationMinutes} min) foi confirmado. " +
-                  "Te esperamos!"
+                  $"({reservation.DurationMinutes} min) foi confirmado." +
+                  StudioTotalSuffix(reservation) + " Te esperamos!"
                 : $"Sua reserva em {lot.Name} para " +
                   $"{FormatWhen(reservation.StartsAtUtc)} " +
                   $"({reservation.DurationMinutes} min, {reservation.PartySize} " +
@@ -417,7 +418,8 @@ public class NotificationService(
             $"Seu agendamento de {reservation.ServiceName} com " +
             $"{reservation.ProfessionalName} em {lot.Name} foi remarcado " +
             $"para {FormatWhen(reservation.StartsAtUtc)} " +
-            $"({reservation.DurationMinutes} min).",
+            $"({reservation.DurationMinutes} min)." +
+            StudioTotalSuffix(reservation),
             "/minhas-reservas", lot.Id, RescheduledDedupeKey(reservation),
             NowUtc())], cancellationToken);
     }
@@ -622,6 +624,17 @@ public class NotificationService(
 
     private static string FormatMoney(decimal value) =>
         value.ToString("C", CultureInfo.GetCultureInfo("pt-BR"));
+
+    /// <summary>
+    /// Total do agendamento de estúdio para o texto do aviso (vários
+    /// serviços somam; ServiceName já traz os nomes unidos). Preço
+    /// total zero/ausente é "consultar": o aviso omite o valor em vez
+    /// de mostrar R$ 0,00.
+    /// </summary>
+    private static string StudioTotalSuffix(Reservation reservation) =>
+        reservation.ServicePrice is { } total && total > 0
+            ? $" Total: {FormatMoney(total)}."
+            : string.Empty;
 
     /// <summary>Quando a reserva acontece, em português e no fuso de SP.</summary>
     private static string FormatWhen(DateTime startsAtUtc)
@@ -938,6 +951,7 @@ public class NotificationService(
         PlaceType.Cafe => "café",
         PlaceType.BeautyStudio => "estúdio de beleza",
         PlaceType.IceCreamShop => "sorveteria",
+        PlaceType.Bakery => "padaria",
         _ => "estacionamento",
     };
 
@@ -1066,7 +1080,8 @@ public class NotificationService(
                 $"{reservation.ProfessionalName} em " +
                 $"{reservation.ParkingLot!.Name} é " +
                 $"{FormatWhen(reservation.StartsAtUtc)} " +
-                $"({reservation.DurationMinutes} min). Te esperamos!",
+                $"({reservation.DurationMinutes} min)." +
+                StudioTotalSuffix(reservation) + " Te esperamos!",
                 "/minhas-reservas", reservation.ParkingLotId,
                 ReminderDedupeKey(reservation), nowUtc)).ToList(),
             cancellationToken);

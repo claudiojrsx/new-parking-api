@@ -47,7 +47,7 @@ public static class OwnerAccess
                 AsUtc(user.OwnerRequestedAtUtc),
                 AsUtc(user.OwnerReviewedAtUtc));
 
-    /// <summary>Código da API do tipo de local ("parking", "beachKiosk", "bar", "pizzeria", "cafe", "beautyStudio", "iceCreamShop").</summary>
+    /// <summary>Código da API do tipo de local ("parking", "beachKiosk", "bar", "pizzeria", "cafe", "beautyStudio", "iceCreamShop", "bakery").</summary>
     public static string PlaceTypeCode(PlaceType type) => type switch
     {
         PlaceType.BeachKiosk => "beachKiosk",
@@ -56,6 +56,7 @@ public static class OwnerAccess
         PlaceType.Cafe => "cafe",
         PlaceType.BeautyStudio => "beautyStudio",
         PlaceType.IceCreamShop => "iceCreamShop",
+        PlaceType.Bakery => "bakery",
         _ => "parking",
     };
 
@@ -107,7 +108,7 @@ public static class OwnerAccess
                 "Informe o tipo do estabelecimento: \"parking\" (estacionamento), " +
                 "\"beachKiosk\" (quiosque de praia), \"bar\", \"pizzeria\" " +
                 "(pizzaria), \"cafe\" (café), \"beautyStudio\" (estúdio de beleza) " +
-                "ou \"iceCreamShop\" (sorveteria).");
+                "\"iceCreamShop\" (sorveteria) ou \"bakery\" (padaria).");
         return placeType.Trim().ToLowerInvariant() switch
         {
             "parking" => PlaceType.Parking,
@@ -117,12 +118,13 @@ public static class OwnerAccess
             "cafe" => PlaceType.Cafe,
             "beautystudio" => PlaceType.BeautyStudio,
             "icecreamshop" => PlaceType.IceCreamShop,
+            "bakery" => PlaceType.Bakery,
             _ => throw new ValidationException(
                 $"Tipo de estabelecimento inválido: \"{placeType.Trim()}\". " +
                 "Valores válidos: \"parking\" (estacionamento), \"beachKiosk\" " +
                 "(quiosque de praia), \"bar\", \"pizzeria\" (pizzaria), " +
                 "\"cafe\" (café), \"beautyStudio\" (estúdio de beleza) " +
-                "ou \"iceCreamShop\" (sorveteria)."),
+                "\"iceCreamShop\" (sorveteria) ou \"bakery\" (padaria)."),
         };
     }
 

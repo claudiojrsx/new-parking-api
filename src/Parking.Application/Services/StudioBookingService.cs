@@ -22,8 +22,9 @@ namespace Parking.Application.Services;
 /// histórico; agendamento já feito continua gerenciável). Agendamento
 /// NOVO exige dono Pro — a conta conferida é a do dono do local.
 ///
-/// Agendamento: serviço disponível do local + profissional ativo que
-/// atende (ou qualquer um livre), início futuro com a antecedência
+/// Agendamento: 1..N serviços disponíveis do local (duração e preço
+/// somados, snapshot de cada um) + profissional ativo que atende
+/// TODOS eles (ou qualquer um livre assim), início futuro com a antecedência
 /// mínima do estúdio e em até 30 dias, slot da grade dentro de
 /// funcionamento ∩ jornada, sem bloqueio e sem sobrepor
 /// pendente-não-expirado/confirmado do mesmo profissional. Roda em
@@ -297,52 +298,82 @@ public class StudioBookingService(
     }
 
     /// <summary>
-    /// Grade de horários livres de um dia para um serviço (sem login).
-    /// Sem professionalId = qualquer profissional que atende (um slot
-    /// por início). Agenda indisponível, serviço/profissional inválido
-    /// ou data fora da janela: 400 em português. Não-estúdio: 404.
+    /// Grade de horários livres de um dia para 1..N serviços (sem
+    /// login): a duração considerada é a soma e só entra profissional
+    /// que atende TODOS os serviços. Sem professionalId = qualquer
+    /// profissional assim (um slot por início). Agenda indisponível,
+    /// serviço/profissional inválido ou data fora da janela: 400 em
+    /// português. Não-estúdio: 404.
     /// </summary>
     public async Task<StudioSlotsResponse> GetPublicSlotsAsync(
-        Guid placeId, Guid? serviceId, Guid? professionalId, string? date,
-        CancellationToken cancellationToken = default)
+        Guid placeId, IReadOnlyList<Guid>? serviceIds, Guid? professionalId,
+        string? date, CancellationToken cancellationToken = default)
     {
         var lot = await GetPublicStudioAsync(placeId, cancellationToken);
         var day = ParseSlotDate(date);
-        if (serviceId is null || serviceId == Guid.Empty)
-            throw new ValidationException(
-                "Informe o serviço para ver os horários livres.");
+        var requestedIds = NormalizeServiceIds(serviceIds);
         var (services, professionals) = await LoadPublicCatalogAsync(
             lot.Id, cancellationToken);
         var reason = await UnavailableReasonAsync(
             lot, services, professionals, cancellationToken);
         if (reason is not null)
             throw new ValidationException(UnavailableMessage(reason));
-        var service = services.FirstOrDefault(s => s.Id == serviceId.Value)
-            ?? throw new ValidationException(
-                "Serviço não encontrado ou indisponível neste estúdio.");
-        var eligible = EligibleProfessionals(professionals, service.Id,
+        var chosen = ResolveServices(services, requestedIds);
+        var eligible = EligibleProfessionals(professionals, requestedIds,
             professionalId);
+        var totalDuration = chosen.Sum(service => service.DurationMinutes);
 
         var now = NowUtc();
         var busy = await LoadBusyAsync(lot.Id, day, now,
             excludeReservationId: null, cancellationToken);
         var slots = StudioSlotCalculator.FreeSlots(
-            day, service.DurationMinutes, lot.StudioSlotStepMinutes,
+            day, totalDuration, lot.StudioSlotStepMinutes,
             lot.StudioMinLeadMinutes, now, lot.WeeklyHours.ToList(),
             eligible.Select(ToSchedule).ToList(), busy);
         return new StudioSlotsResponse(
             day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-            service.Id, service.DurationMinutes,
-            slots.Select(s => new StudioSlotResponse(
-                s.StartsAtUtc, s.EndsAtUtc, s.ProfessionalId,
-                s.ProfessionalName)).ToList());
+            chosen[0].Id, totalDuration,
+            slots.Select(slot => new StudioSlotResponse(
+                slot.StartsAtUtc, slot.EndsAtUtc, slot.ProfessionalId,
+                slot.ProfessionalName)).ToList(),
+            requestedIds, chosen.Sum(service => service.Price));
     }
+
+    /// <summary>
+    /// Lista de serviços do pedido/grade: 1..10 ids, sem vazio nem
+    /// repetido. Erro é 400 em português, sem termo técnico.
+    /// </summary>
+    internal static IReadOnlyList<Guid> NormalizeServiceIds(
+        IReadOnlyList<Guid>? serviceIds)
+    {
+        if (serviceIds is null || serviceIds.Count == 0)
+            throw new ValidationException(
+                "Informe o serviço para ver os horários livres.");
+        if (serviceIds.Count > Reservation.MaxStudioServices)
+            throw new ValidationException(
+                $"Um agendamento pode ter no máximo " +
+                $"{Reservation.MaxStudioServices} serviços.");
+        if (serviceIds.Any(id => id == Guid.Empty)
+            || serviceIds.Distinct().Count() != serviceIds.Count)
+            throw new ValidationException(
+                "A lista de serviços não pode repetir o mesmo serviço.");
+        return serviceIds;
+    }
+
+    /// <summary>Serviços escolhidos, na ordem pedida; algum fora do catálogo é 400.</summary>
+    private static IReadOnlyList<StudioBookingServiceResponse> ResolveServices(
+        IReadOnlyList<StudioBookingServiceResponse> catalog,
+        IReadOnlyList<Guid> serviceIds) =>
+        serviceIds.Select(id => catalog.FirstOrDefault(s => s.Id == id)
+            ?? throw new ValidationException(
+                "Serviço não encontrado ou indisponível neste estúdio."))
+            .ToList();
 
     // ----- visitante: agendar -----
 
     /// <summary>
-    /// Agenda um serviço no estúdio (chamado pelo ReservationService
-    /// quando o pedido traz serviceId). Ver regras no resumo da
+    /// Agenda 1..N serviços no estúdio (chamado pelo ReservationService
+    /// quando o pedido traz serviceId/serviceIds). Ver regras no resumo da
     /// classe; sucesso é o DTO do agendamento (201 no controller).
     /// </summary>
     public async Task<ReservationResponse> CreateBookingAsync(
@@ -356,7 +387,7 @@ public class StudioBookingService(
         var startsAtUtc = ParseBookingStart(request, now);
         var phone = ReservationService.ParsePhone(request.Phone);
         var note = ReservationService.ParseNote(request.Note);
-        var serviceId = request.ServiceId!.Value;
+        var serviceIds = RequestedServiceIds(request);
 
         var lot = await parkingLots.GetActiveByIdAsync(placeId, cancellationToken)
             ?? throw new NotFoundException("Local não encontrado.");
@@ -382,25 +413,30 @@ public class StudioBookingService(
 
             var (services, professionals) = await LoadPublicCatalogAsync(
                 freshLot.Id, cancellationToken);
-            var service = services.FirstOrDefault(s => s.Id == serviceId)
-                ?? throw new ValidationException(
-                    "Serviço não encontrado ou indisponível neste estúdio.");
-            var eligible = EligibleProfessionals(professionals, service.Id,
+            var chosen = ResolveServices(services, serviceIds);
+            var eligible = EligibleProfessionals(professionals, serviceIds,
                 request.ProfessionalId);
-            var endsAtUtc = startsAtUtc.AddMinutes(service.DurationMinutes);
+            var totalDuration = chosen.Sum(service => service.DurationMinutes);
+            var endsAtUtc = startsAtUtc.AddMinutes(totalDuration);
             var day = DateOnly.FromDateTime(UtcToLocal(startsAtUtc));
             var busy = await LoadBusyAsync(freshLot.Id, day, now,
                 excludeReservationId: null, cancellationToken);
             var professional = PickProfessional(freshLot, eligible,
-                startsAtUtc, endsAtUtc, service.DurationMinutes, now, busy,
+                startsAtUtc, endsAtUtc, totalDuration, now, busy,
                 requestedProfessional: request.ProfessionalId is not null);
 
             var booking = Reservation.CreateStudioBooking(
-                placeId, userId, startsAtUtc, service.Id, service.Name,
-                service.DurationMinutes, service.Price, professional.Id,
-                professional.Name, freshLot.StudioAutoConfirm, phone, note,
-                now);
+                placeId, userId, startsAtUtc,
+                chosen.Select(service => new StudioBookingServiceSnapshot(
+                    service.Id, service.Name, service.DurationMinutes,
+                    service.Price)).ToList(),
+                professional.Id, professional.Name,
+                freshLot.StudioAutoConfirm, phone, note, now);
             reservations.Add(booking);
+            // Filhos novos via DbSet (Id preenchido + navegação de pai
+            // rastreado viraria UPDATE em vez de INSERT).
+            foreach (var item in booking.Services)
+                reservations.AddServiceItem(item);
             await events.AddRangeAsync(
                 [ParkingLotEvent.Create(placeId,
                     ParkingLotEventType.ReservationRequest, now)],
@@ -491,10 +527,19 @@ public class StudioBookingService(
                     throw new ValidationException(
                         "Este profissional está desativado e não recebe " +
                         "agendamentos.");
-                if (reservation.ServiceId is { } serviceId
-                    && !Attends(professional, serviceId))
+                var bookedServiceIds = reservation.Services
+                    .Where(item => item.MenuItemId is not null)
+                    .Select(item => item.MenuItemId!.Value)
+                    .ToList();
+                if (bookedServiceIds.Count == 0
+                    && reservation.ServiceId is { } legacyServiceId)
+                    bookedServiceIds = [legacyServiceId];
+                if (!AttendsAll(professional, bookedServiceIds))
                     throw new ValidationException(
-                        "Este profissional não atende o serviço agendado.");
+                        bookedServiceIds.Count > 1
+                            ? "Este profissional não atende todos os " +
+                              "serviços agendados."
+                            : "Este profissional não atende o serviço agendado.");
             }
             else
             {
@@ -740,12 +785,13 @@ public class StudioBookingService(
     };
 
     /// <summary>
-    /// Profissionais ativos que atendem o serviço; com professionalId
-    /// pedido, só ele (inválido/inativo/não atende é 400).
+    /// Profissionais ativos que atendem TODOS os serviços escolhidos;
+    /// com professionalId pedido, só ele (inválido/inativo/não atende
+    /// algum é 400).
     /// </summary>
     private static IReadOnlyList<StudioProfessional> EligibleProfessionals(
-        IReadOnlyList<StudioProfessional> activeProfessionals, Guid serviceId,
-        Guid? professionalId)
+        IReadOnlyList<StudioProfessional> activeProfessionals,
+        IReadOnlyList<Guid> serviceIds, Guid? professionalId)
     {
         if (professionalId is { } requested && requested != Guid.Empty)
         {
@@ -753,18 +799,25 @@ public class StudioBookingService(
                     p => p.Id == requested)
                 ?? throw new ValidationException(
                     "Profissional não encontrado ou indisponível neste estúdio.");
-            if (!Attends(professional, serviceId))
+            if (!AttendsAll(professional, serviceIds))
                 throw new ValidationException(
-                    "Este profissional não atende o serviço escolhido.");
+                    serviceIds.Count > 1
+                        ? "Este profissional não atende todos os serviços " +
+                          "escolhidos. Escolha outro profissional ou ajuste " +
+                          "os serviços."
+                        : "Este profissional não atende o serviço escolhido.");
             return [professional];
         }
 
         var eligible = activeProfessionals
-            .Where(p => Attends(p, serviceId))
+            .Where(p => AttendsAll(p, serviceIds))
             .ToList();
         if (eligible.Count == 0)
             throw new ValidationException(
-                "Nenhum profissional atende este serviço no momento.");
+                serviceIds.Count > 1
+                    ? "Nenhum profissional atende todos esses serviços " +
+                      "juntos. Tente agendar os serviços separados."
+                    : "Nenhum profissional atende este serviço no momento.");
         return eligible;
     }
 
@@ -772,6 +825,35 @@ public class StudioBookingService(
     private static bool Attends(StudioProfessional professional, Guid serviceId) =>
         professional.Services.Count == 0
         || professional.Services.Any(s => s.MenuItemId == serviceId);
+
+    /// <summary>Atende todos os serviços da lista (vazia = sim)?</summary>
+    private static bool AttendsAll(StudioProfessional professional,
+        IReadOnlyList<Guid> serviceIds) =>
+        serviceIds.All(serviceId => Attends(professional, serviceId));
+
+    /// <summary>
+    /// Serviços do pedido: serviceIds manda; serviceId sozinho é o
+    /// cliente antigo. Os dois juntos: serviceId precisa estar na
+    /// lista, senão o pedido está contraditório (400).
+    /// </summary>
+    internal static IReadOnlyList<Guid> RequestedServiceIds(
+        CreateReservationRequest request)
+    {
+        if (request.ServiceIds is { Count: > 0 } serviceIds)
+        {
+            var normalized = NormalizeServiceIds(serviceIds);
+            if (request.ServiceId is { } single
+                && !normalized.Contains(single))
+                throw new ValidationException(
+                    "O serviço informado não está na lista de serviços " +
+                    "do agendamento. Confira a escolha e tente de novo.");
+            return normalized;
+        }
+        if (request.ServiceId is { } serviceId && serviceId != Guid.Empty)
+            return [serviceId];
+        throw new ValidationException(
+            "Escolha um serviço e um horário da grade para agendar.");
+    }
 
     private static StudioSlotCalculator.ProfessionalSchedule ToSchedule(
         StudioProfessional professional) => new(

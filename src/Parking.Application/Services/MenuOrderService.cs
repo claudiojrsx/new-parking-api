@@ -149,7 +149,7 @@ public class MenuOrderService(
     /// <summary>Tipos que podem ter comanda digital (comida/bebida).</summary>
     public static bool IsFoodType(PlaceType type) => type is
         PlaceType.BeachKiosk or PlaceType.Bar or PlaceType.Pizzeria
-        or PlaceType.Cafe or PlaceType.IceCreamShop;
+        or PlaceType.Cafe or PlaceType.IceCreamShop or PlaceType.Bakery;
 
     // ----- dono: configuração -----
 
@@ -1514,7 +1514,7 @@ public class MenuOrderService(
         if (!IsFoodType(lot.Type))
             throw new ValidationException(
                 "Pedidos pelo cardápio só existem em quiosque, bar, " +
-                "pizzaria, café e sorveteria.");
+                "pizzaria, café, sorveteria e padaria.");
         return lot;
     }
 

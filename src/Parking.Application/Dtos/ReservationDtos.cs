@@ -21,12 +21,18 @@ namespace Parking.Application.Dtos;
 /// caber nele. Nasce "pending", aguardando o dono.
 ///
 /// Agendamento de estúdio de beleza (agenda de verdade): com
-/// <paramref name="ServiceId"/> presente, o pedido vira agendamento —
-/// a duração é a do serviço (durationMinutes/partySize do pedido são
-/// ignorados; partySize gravado é 1), <paramref name="ProfessionalId"/>
-/// opcional escolhe o profissional (omitido = qualquer um livre) e o
-/// status nasce "confirmed" se o estúdio confirma automaticamente,
-/// senão "pending". Estúdio com a agenda ligada e SEM serviceId é 400
+/// <paramref name="ServiceId"/> ou <paramref name="ServiceIds"/>
+/// presente, o pedido vira agendamento. Vários serviços no mesmo
+/// atendimento (corte + barba): serviceIds traz 1..10 ids, a duração
+/// é a SOMA das durações e o preço é o total (durationMinutes/
+/// partySize do pedido são ignorados; partySize gravado é 1); o
+/// profissional precisa atender TODOS os serviços escolhidos.
+/// serviceId sozinho continua valendo (cliente antigo); se os dois
+/// vierem, serviceIds manda e serviceId precisa estar na lista.
+/// <paramref name="ProfessionalId"/> opcional escolhe o profissional
+/// (omitido = qualquer um livre que atenda todos) e o status nasce
+/// "confirmed" se o estúdio confirma automaticamente, senão
+/// "pending". Estúdio com a agenda ligada e SEM serviço é 400
 /// pedindo para escolher o serviço (não cai na reserva genérica).
 /// </summary>
 public record CreateReservationRequest(
@@ -36,7 +42,19 @@ public record CreateReservationRequest(
     string? Phone,
     string? Note,
     Guid? ServiceId = null,
-    Guid? ProfessionalId = null);
+    Guid? ProfessionalId = null,
+    IReadOnlyList<Guid>? ServiceIds = null);
+
+/// <summary>
+/// Um serviço do agendamento de estúdio, com snapshot do ato da
+/// reserva (nome/duração/preço não mudam se o serviço for editado ou
+/// excluído depois; serviceId vira null na exclusão).
+/// </summary>
+public record ReservationServiceResponse(
+    Guid? ServiceId,
+    string Name,
+    int DurationMinutes,
+    decimal Price);
 
 /// <summary>
 /// Uma reserva, na visão do visitante (criação, /me/reservations,
@@ -47,17 +65,20 @@ public record CreateReservationRequest(
 /// motivo da recusa (obrigatório) ou do cancelamento pelo dono
 /// (opcional). <paramref name="VisitorEmail"/> só vem na visão do
 /// dono — na do visitante é null (o e-mail dela não precisa voltar).
-/// Os seis campos de estúdio (serviceId/professionalId + snapshots
-/// serviceName/serviceDurationMinutes/servicePrice/professionalName)
-/// só vêm em agendamento de estúdio de beleza; na reserva genérica
-/// são null. Snapshot não muda se o serviço/profissional for editado
-/// ou excluído depois (o id vira null na exclusão, o snapshot fica).
+/// Os campos de estúdio só vêm em agendamento de estúdio de beleza;
+/// na reserva genérica são null e <paramref name="Services"/> vem
+/// vazio. Com vários serviços, serviceId é o primeiro, serviceName
+/// traz os nomes unidos com " + ", serviceDurationMinutes e
+/// servicePrice são os TOTAIS, e <paramref name="Services"/> lista
+/// cada serviço com seu snapshot, na ordem escolhida. Snapshot não
+/// muda se o serviço/profissional for editado ou excluído depois
+/// (o id vira null na exclusão, o snapshot fica).
 /// </summary>
 public record ReservationResponse(
     Guid Id,
     Guid PlaceId,
     string PlaceName,
-    /// <summary>Tipo do local: "parking", "beachKiosk", "bar", "pizzeria", "cafe", "beautyStudio" ou "iceCreamShop".</summary>
+    /// <summary>Tipo do local: "parking", "beachKiosk", "bar", "pizzeria", "cafe", "beautyStudio", "iceCreamShop" ou "bakery".</summary>
     string PlaceType,
     DateTime StartsAtUtc,
     DateTime EndsAtUtc,
@@ -75,7 +96,8 @@ public record ReservationResponse(
     string? ServiceName = null,
     int? ServiceDurationMinutes = null,
     decimal? ServicePrice = null,
-    string? ProfessionalName = null);
+    string? ProfessionalName = null,
+    IReadOnlyList<ReservationServiceResponse>? Services = null);
 
 /// <summary>
 /// Lista de reservas ({ items: [...] }): próximas primeiro (pendentes

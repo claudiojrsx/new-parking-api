@@ -86,6 +86,15 @@ public class StudioRepository(ParkingDbContext db) : IStudioRepository
             .ExecuteUpdateAsync(
                 setters => setters.SetProperty(r => r.ServiceId, (Guid?)null),
                 cancellationToken);
+        // Itens do agendamento (vários serviços): mesmo desvinculo,
+        // snapshot de cada serviço fica.
+        await db.ReservationServices
+            .Where(item => item.MenuItemId != null
+                           && menuItemIds.Contains(item.MenuItemId.Value))
+            .ExecuteUpdateAsync(
+                setters => setters.SetProperty(
+                    item => item.MenuItemId, (Guid?)null),
+                cancellationToken);
     }
 
     public async Task DetachReservationsFromProfessionalAsync(

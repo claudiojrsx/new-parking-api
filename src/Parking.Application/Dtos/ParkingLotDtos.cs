@@ -105,7 +105,9 @@ public record UpsertParkingLotRequest(
     /// creditCard; beautyStudio = onlineBooking, onSiteParking,
     /// accessible, wifi, pix, creditCard; iceCreamShop = selfService,
     /// acai, delivery, outdoorArea, petFriendly, kidsArea, accessible,
-    /// wifi, pix, creditCard. Na criação,
+    /// wifi, pix, creditCard; bakery = breakfast, customOrders, delivery,
+    /// wifi, outdoorArea, petFriendly, kidsArea, accessible, pix,
+    /// creditCard. Na criação,
     /// null/vazio = nenhuma. Na edição, null = não mexe; lista vazia limpa;
     /// lista preenchida substitui o conjunto. Código desconhecido ou
     /// incompatível com o tipo é 400 nomeando o código.
@@ -125,7 +127,7 @@ public record UpsertParkingLotRequest(
     int? AvailableSpots,
     /// <summary>
     /// Tipo do local: "parking", "beachKiosk", "bar", "pizzeria",
-    /// "cafe", "beautyStudio" ou "iceCreamShop". Omitido/null na
+    /// "cafe", "beautyStudio", "iceCreamShop" ou "bakery". Omitido/null na
     /// criação assume "parking". Imutável: na edição, omitido ou igual ao
     /// salvo é ok; diferente retorna 400.
     /// </summary>
@@ -187,7 +189,7 @@ public record AvailabilityResponse(int TotalSpots, int AvailableSpots, DateTime 
 public record ParkingLotResponse(
     Guid Id,
     Guid OwnerId,
-    /// <summary>Tipo do local: "parking", "beachKiosk", "bar", "pizzeria", "cafe", "beautyStudio" ou "iceCreamShop".</summary>
+    /// <summary>Tipo do local: "parking", "beachKiosk", "bar", "pizzeria", "cafe", "beautyStudio", "iceCreamShop" ou "bakery".</summary>
     string Type,
     string Name,
     string Address,

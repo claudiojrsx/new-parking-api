@@ -644,7 +644,7 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
     /// ("parking"/"beachKiosk"/"bar"/"pizzeria"/"cafe"/"beautyStudio"/
     /// "iceCreamShop"; omitido, vazio ou "all" = todos) — ou uma lista de
     /// tipos separados por vírgula com lógica OU entre eles (ex.:
-    /// "bar,pizzeria,cafe,iceCreamShop" é a aba "Comer e beber" do front);
+    /// "bar,pizzeria,cafe,iceCreamShop,bakery" é a aba "Comer e beber" do front);
     /// item inválido ou vazio na lista é 400, duplicados são deduplicados.
     /// onlyAvailable só devolve estacionamento com vagas (os demais ficam
     /// fora: não tem vagas).
@@ -1169,7 +1169,7 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
 
     // ----- Tipo, faixa, movimento, descrição e etiquetas -----
 
-    /// <summary>Código da API do tipo do local ("parking", "beachKiosk", "bar", "pizzeria", "cafe", "beautyStudio", "iceCreamShop").</summary>
+    /// <summary>Código da API do tipo do local ("parking", "beachKiosk", "bar", "pizzeria", "cafe", "beautyStudio", "iceCreamShop", "bakery").</summary>
     private static string PlaceTypeCode(PlaceType type) => type switch
     {
         PlaceType.BeachKiosk => "beachKiosk",
@@ -1178,6 +1178,7 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
         PlaceType.Cafe => "cafe",
         PlaceType.BeautyStudio => "beautyStudio",
         PlaceType.IceCreamShop => "iceCreamShop",
+        PlaceType.Bakery => "bakery",
         _ => "parking",
     };
 
@@ -1190,6 +1191,7 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
         PlaceType.Cafe => "um café",
         PlaceType.BeautyStudio => "um estúdio de beleza",
         PlaceType.IceCreamShop => "uma sorveteria",
+        PlaceType.Bakery => "uma padaria",
         _ => "um estacionamento",
     };
 
@@ -1211,19 +1213,20 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
             "cafe" => PlaceType.Cafe,
             "beautystudio" => PlaceType.BeautyStudio,
             "icecreamshop" => PlaceType.IceCreamShop,
+            "bakery" => PlaceType.Bakery,
             _ => throw new ValidationException(
                 $"Tipo de local inválido: \"{type.Trim()}\". " +
                 "Valores válidos: \"parking\" (estacionamento), \"beachKiosk\" " +
                 "(quiosque de praia), \"bar\", \"pizzeria\" (pizzaria), " +
                 "\"cafe\" (café), \"beautyStudio\" (estúdio de beleza) " +
-                "ou \"iceCreamShop\" (sorveteria)."),
+                "\"iceCreamShop\" (sorveteria) ou \"bakery\" (padaria)."),
         };
     }
 
     /// <summary>
     /// Filtro de tipo da busca pública: omitido, vazio ou "all" (sozinho)
     /// = todos os tipos (null). Um tipo só ("bar") ou lista separada por
-    /// vírgula ("bar,pizzeria,cafe,iceCreamShop", lógica OU entre tipos —
+    /// vírgula ("bar,pizzeria,cafe,iceCreamShop,bakery", lógica OU entre tipos —
     /// a aba "Comer e beber" do front); espaços nas pontas de cada item
     /// são tolerados e duplicados são deduplicados. Qualquer item
     /// inválido ou vazio na lista (ex.: "bar,,cafe", "bar,") é 400 em
@@ -1247,7 +1250,7 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
                     "válidos: \"parking\" (estacionamento), \"beachKiosk\" " +
                     "(quiosque de praia), \"bar\", \"pizzeria\" (pizzaria), " +
                     "\"cafe\" (café), \"beautyStudio\" (estúdio de beleza) " +
-                    "ou \"iceCreamShop\" (sorveteria).");
+                    "\"iceCreamShop\" (sorveteria) ou \"bakery\" (padaria).");
             var parsed = ParsePlaceType(item)!.Value;
             if (!types.Contains(parsed))
                 types.Add(parsed);
@@ -1459,6 +1462,8 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
         ("onSiteParking", Amenities.OnSiteParking),
         ("selfService", Amenities.SelfService),
         ("acai", Amenities.Acai),
+        ("breakfast", Amenities.Breakfast),
+        ("customOrders", Amenities.CustomOrders),
     ];
 
     /// <summary>Comodidades que cada tipo pode oferecer (regra do servidor).</summary>
@@ -1497,6 +1502,12 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
                 | Amenities.Delivery | Amenities.OutdoorArea
                 | Amenities.PetFriendly | Amenities.KidsArea | Amenities.Accessible
                 | Amenities.Wifi | Amenities.Pix | Amenities.CreditCard,
+            // Padaria: as próprias (café da manhã/encomendas) mais
+            // delivery e o conjunto comum de salão/pagamento.
+            [PlaceType.Bakery] = Amenities.Breakfast | Amenities.CustomOrders
+                | Amenities.Delivery | Amenities.Wifi | Amenities.OutdoorArea
+                | Amenities.PetFriendly | Amenities.KidsArea | Amenities.Accessible
+                | Amenities.Pix | Amenities.CreditCard,
         };
 
     private static string ValidAmenityCodes() =>
@@ -1570,6 +1581,7 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
         PlaceType.Cafe => 4,
         PlaceType.BeautyStudio => 5,
         PlaceType.IceCreamShop => 6,
+        PlaceType.Bakery => 7,
         _ => 0,
     };
 

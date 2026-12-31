@@ -9,7 +9,8 @@ namespace Parking.Domain.Entities;
 /// do cardápio e o dono aceita, prepara, marca pronto e entregue. Vale
 /// só para os tipos com comida (<see cref="PlaceType.BeachKiosk"/>,
 /// <see cref="PlaceType.Bar"/>, <see cref="PlaceType.Pizzeria"/>,
-/// <see cref="PlaceType.Cafe"/> e <see cref="PlaceType.IceCreamShop"/>);
+/// <see cref="PlaceType.Cafe"/>, <see cref="PlaceType.IceCreamShop"/> e
+/// <see cref="PlaceType.Bakery"/>);
 /// estacionamento e estúdio de beleza ficam fora (regra da Application).
 /// É recurso Pro/Multi do dono (planFeatures.menuOrdering).
 ///
