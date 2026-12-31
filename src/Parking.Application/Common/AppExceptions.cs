@@ -33,3 +33,10 @@ public class ForbiddenException(string message) : Exception(message);
 /// recurso, e tentar de novo mais tarde pode funcionar.
 /// </summary>
 public class ServiceUnavailableException(string message) : Exception(message);
+
+/// <summary>
+/// Fonte externa respondeu erro (ou não respondeu) num proxy, ex.: tile
+/// de trânsito da TomTom fora do ar ou cota estourada. Vira HTTP 502 —
+/// a mensagem é sempre genérica, sem URL, chave nem corpo da fonte.
+/// </summary>
+public class BadGatewayException(string message) : Exception(message);

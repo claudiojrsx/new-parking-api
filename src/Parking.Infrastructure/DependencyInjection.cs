@@ -10,6 +10,7 @@ using Parking.Infrastructure.Push;
 using Parking.Infrastructure.Repositories;
 using Parking.Infrastructure.Security;
 using Parking.Infrastructure.Storage;
+using Parking.Infrastructure.Traffic;
 using Parking.Infrastructure.Weather;
 
 namespace Parking.Infrastructure;
@@ -134,6 +135,25 @@ public static class DependencyInjection
                 client.Timeout = TimeSpan.FromSeconds(5);
                 client.DefaultRequestHeaders.UserAgent.ParseAdd("Mare-API/1.0");
                 client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
+            })
+            .RemoveAllLoggers();
+
+        // Trânsito TomTom (tiles de fluxo/incidentes + tempo de carro):
+        // chave SÓ do servidor (TomTom:ApiKey / TomTom__ApiKey, painel
+        // do Render). Sem chave, trânsito desligado gracioso — config
+        // público responde enabled=false e a API sobe normal. HttpClient
+        // tipado com teto de 10 s (timeout curto por chamada no
+        // provider) e User-Agent identificando a Maré. RemoveAllLoggers
+        // é obrigatório aqui: o log padrão do IHttpClientFactory
+        // registraria a URL da TomTom COM A CHAVE na query; o provider
+        // loga só chamada/status/tipo de erro, sem URL nem chave.
+        var tomTomOptions = configuration.GetSection(TomTomOptions.SectionName)
+            .Get<TomTomOptions>() ?? new TomTomOptions();
+        services.AddSingleton(tomTomOptions);
+        services.AddHttpClient<ITrafficProvider, TomTomTrafficProvider>(client =>
+            {
+                client.Timeout = TimeSpan.FromSeconds(10);
+                client.DefaultRequestHeaders.UserAgent.ParseAdd("Mare-API/1.0");
             })
             .RemoveAllLoggers();
 

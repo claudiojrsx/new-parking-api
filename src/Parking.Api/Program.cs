@@ -61,6 +61,8 @@ builder.Services.AddScoped<StudioBookingService>();
 builder.Services.AddScoped<PlaceWeatherService>();
 builder.Services.AddScoped<NightPlanService>();
 builder.Services.AddScoped<MenuOrderService>();
+// Trânsito TomTom público (config/tiles/tempo de carro, chave só no servidor).
+builder.Services.AddScoped<TrafficService>();
 // Freio de tentativas de validação da comanda (em memória, singleton).
 builder.Services.AddSingleton<MenuOrderAttemptLimiter>();
 // Cache em memória só para o limite anti-abuso dos eventos públicos
@@ -404,6 +406,25 @@ if (builder.Configuration.GetValue("Database:ApplyMigrations", false))
             "WebPush__Subject não configuradas. A API sobe normal e os " +
             "avisos seguem só na central/SignalR (ver README, seção Avisos " +
             "push no celular).");
+}
+
+// Trânsito TomTom: log único na subida dizendo se a camada está
+// ligada (chave configurada) ou desligada graciosa — nunca o valor da
+// chave. Sem TomTom__ApiKey a API sobe igual, /public/traffic/config
+// responde enabled=false e o front esconde a camada.
+{
+    var trafficProvider = app.Services.GetRequiredService<ITrafficProvider>();
+    var trafficLogger = app.Services.GetRequiredService<ILoggerFactory>()
+        .CreateLogger("TomTom");
+    if (trafficProvider.Enabled)
+        trafficLogger.LogInformation(
+            "Trânsito TomTom ligado: tiles de fluxo/incidentes e tempo de " +
+            "carro em /public/traffic/* (chave só no servidor).");
+    else
+        trafficLogger.LogInformation(
+            "Trânsito TomTom desligado: TomTom__ApiKey não configurada. " +
+            "A API sobe normal e /public/traffic/config responde " +
+            "enabled=false (ver README, seção Trânsito TomTom).");
 }
 
 app.UseForwardedHeaders();

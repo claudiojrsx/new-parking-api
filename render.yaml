@@ -77,3 +77,11 @@ services:
         sync: false
       - key: Storage__S3__PublicBaseUrl
         sync: false
+      # Trânsito TomTom (opcional): chave da conta gratuita da TomTom,
+      # só no servidor — nunca no Git, no front ou no chat. Sem ela a
+      # API sobe normal e a camada de trânsito fica desligada
+      # (/public/traffic/config responde enabled=false). Passo a passo
+      # no README, seção "Trânsito TomTom". Pode deixar vazio na
+      # criação do Blueprint e preencher depois em Environment.
+      - key: TomTom__ApiKey
+        sync: false

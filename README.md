@@ -231,6 +231,9 @@ para cair no ponto correto do mapa. Para ver só um tipo:
 | GET | `/public/parking-lots/by-ids?ids=id1,id2` | — | Ativos de uma lista de ids (favoritos do aparelho; máx. 100, na ordem pedida) |
 | GET | `/public/parking-lots/{id}/menu` | — | Cardápio/serviços público (estacionamento/inativo/inexistente = 404) |
 | GET | `/public/parking-lots/{id}/weather` | — | Clima e condição do mar do quiosque (Open-Meteo, cache ~30 min; só quiosque ativo/aprovado, resto = 404; duas fontes fora = 503) — seção **Clima e condição do mar no quiosque** |
+| GET | `/public/traffic/config` | — | Trânsito TomTom ligado no servidor? `{ enabled }` (sem chave = `false`, front esconde a camada) — seção **Trânsito TomTom** |
+| GET | `/public/traffic/tiles/{flow\|incidents}/{z}/{x}/{y}.png` | — | Tile PNG de trânsito (proxy TomTom com cache ~2 min; zoom 0–22, fora da grade = 400; sem chave = 503, fonte fora = 502) — seção **Trânsito TomTom** |
+| GET | `/public/traffic/drive-time?fromLat=&fromLng=&toLat=&toLng=` | — | Tempo de carro com trânsito `{ minutes, delayMinutes, distanceKm }` (TomTom Routing, cache ~5 min por grade; coordenada inválida/>600 km = 400; sem chave/fonte fora = 503) — seção **Trânsito TomTom** |
 | GET | `/public/parking-lots/{id}/night-plan?radiusKm=&limit=` | — | **Noite completa**: estacionamentos perto do destino (bar/quiosque/pizzaria/café/estúdio/sorveteria/padaria), ranqueados (aberto agora + vaga conhecida, distância, cupom/reserva) — seção **Noite completa** |
 | GET | `/public/parking-lots/{id}/events` | — | Agenda pública de eventos: ocorrências dos ativos em 14 dias (hoje até hoje+13, America/Sao_Paulo; a de ontem ainda rolando entra) — seção **Agenda de eventos e happy hour** |
 | GET | `/public/parking-lots/{id}/coupons` | — | Campanhas de cupom ativas na janela (esgotada marcada `exhausted`) — seção **Cupons** |
@@ -3629,3 +3632,123 @@ catálogo com estoque 0 esgotado público e reposição pelo dono, comanda
 recusada, reserva recusada nas settings e no pedido, cadastro de dono
 pedindo `perfumery`, seed idempotente). **Não testado**: SQL Server
 real, produção/Render/Neon e o front.
+
+## Trânsito TomTom: tiles + tempo de carro (31/12/2026)
+
+Camada de trânsito no mapa e tempo de carro até o local, via
+[TomTom](https://docs.tomtom.com) (Traffic API + Routing API), com a
+**chave só no servidor**: o navegador nunca vê a chave — pede tudo à
+própria API, que faz proxy. Sem chave configurada a API sobe normal e
+a camada fica desligada graciosa (o front esconde), igual ao push sem
+VAPID. Sem migration e sem tabela nova.
+
+### Endpoints (públicos, sem login)
+
+- **`GET /public/traffic/config`** → `{ "enabled": true|false }`. Só
+  isso: a chave nunca sai do servidor. `enabled: false` = front
+  esconde camada de trânsito e tempo de carro, sem tratar como erro.
+  `Cache-Control: public, max-age=60`.
+- **`GET /public/traffic/tiles/{layer}/{z}/{x}/{y}.png`** → tile PNG
+  256×256 transparente para sobrepor no mapa. `layer=flow` é o fluxo
+  (velocidade atual relativa ao fluxo livre, estilo `relative0` da
+  TomTom: verde livre → vermelho parado, cinza = via fechada);
+  `layer=incidents` são incidentes/atrasos (estilo `s3`, com ícones).
+  Validação: camada só essas duas, zoom 0–22, `x`/`y` dentro da grade
+  do zoom (0..2^z−1) — fora disso, 400 em português. Proxy com cache
+  em memória de ~2 min (teto de 2.000 tiles) e
+  `Cache-Control: public, max-age=120`. Sem chave = 503; TomTom fora
+  do ar, timeout ou cota estourada = 502 com mensagem genérica (nunca
+  vaza chave, URL nem corpo da TomTom).
+- **`GET /public/traffic/drive-time?fromLat=&fromLng=&toLat=&toLng=`**
+  → `{ "minutes": 23.5, "delayMinutes": 4.0, "distanceKm": 8.42 }`:
+  tempo da rota de carro mais rápida **já com o trânsito atual**
+  (`traffic=true`), quanto dele é atraso de trânsito (`delayMinutes`
+  pode vir `null` se a fonte não trouxer) e a distância da rota.
+  Origem/destino são arredondados a 3 casas (~110 m) antes de sair do
+  servidor — a TomTom nunca recebe a coordenada exata da pessoa — e a
+  resposta é cacheada ~5 min por essa grade (teto de 1.000 entradas),
+  com `Cache-Control: public, max-age=300`. Coordenada faltando/fora
+  do globo ou distância em linha reta acima de 600 km = 400; origem
+  colada no destino (<50 m) responde zeros sem gastar chamada; sem
+  chave ou fonte fora = 503 gracioso.
+
+Freio anti-abuso por IP (só memória, IP nunca gravado): 600
+tiles/min e 60 tempos/min por IP — folga para uso real (uma tela de
+mapa pede dezenas de tiles), corte para varredura queimando cota.
+Timeouts curtos (tile 5 s, rota 8 s): trânsito atrasado é pior que
+camada escondida. Falha da fonte não é cacheada; a próxima chamada
+tenta de novo. Log do servidor nunca traz chave, URL da TomTom,
+coordenada nem corpo da resposta (o log padrão do HttpClient é
+desligado justamente porque ele logaria a URL com a chave) — na
+subida, um log único diz se o trânsito está ligado ou desligado, sem
+o valor da chave.
+
+**Atribuição (obrigatória pelos termos da TomTom):** quando a camada
+estiver visível, o front exibe "Trânsito: TomTom" / "© TomTom" junto
+ao mapa, sem esconder nem diminuir a atribuição do mapa base.
+
+### Ligar: criar a conta gratuita e colar a chave no Render
+
+A chave é segredo: ela vai **direto do painel da TomTom para o painel
+do Render**, sem passar pelo chat, pelo Git nem pelo front.
+
+1. Acesse [developer.tomtom.com](https://developer.tomtom.com) e
+   crie uma conta gratuita de desenvolvedor (plano gratuito, **sem
+   cartão de crédito**). Confirme o e-mail se ele pedir.
+2. No painel (Dashboard), crie uma **app** (ou use a app padrão que a
+   conta já traz) e copie a **API key** dela. A mesma chave serve
+   para Traffic (tiles) e Routing (tempo de carro) — não precisa
+   criar uma chave por produto. Se o painel oferecer restringir a
+   chave por produto/domínio, a restrição por domínio **não** se
+   aplica aqui (quem chama é o servidor, não o navegador); deixe sem
+   restrição de domínio ou restrinja só aos produtos Traffic +
+   Routing, se a opção existir.
+3. No [Render](https://dashboard.render.com), abra o serviço
+   **mare-api** → **Environment** → **Add Environment Variable**:
+   nome `TomTom__ApiKey`, valor = a chave copiada da TomTom. Salve —
+   o Render faz redeploy sozinho. (O `render.yaml` já declara a
+   variável como `sync: false`, então ela nunca entra no Git; quem
+   recriar o Blueprint é perguntado por ela e pode deixar vazio.)
+4. Confira: `GET /public/traffic/config` na API deve responder
+   `{ "enabled": true }` e o log de subida deve dizer "Trânsito
+   TomTom ligado". Se responder `enabled: false`, a variável não
+   chegou (nome exato: `TomTom__ApiKey`, com dois underscores).
+
+Localmente, o mesmo nome de variável de ambiente serve
+(`TomTom__ApiKey=...` antes de subir a API) ou user-secrets do
+dotnet — nunca cole a chave num arquivo versionado. A seção `TomTom`
+do `appsettings.json` traz só a chave vazia (desligado) e a base
+pública `https://api.tomtom.com` (`TomTom:BaseUrl`, configurável só
+para stub de teste/troca de endpoint; valor inválido derruba só o
+trânsito, nunca a API).
+
+### Cotas do plano gratuito
+
+Referência de dezembro/2026 da página de preços da TomTom
+([docs.tomtom.com/pricing](https://docs.tomtom.com/pricing) — confira
+os valores atuais lá e no painel da sua conta, eles mudam): plano
+gratuito sem cartão, com cota **mensal por API** — cerca de **200 mil
+tiles raster/mês** (Traffic) e **20 mil requisições de Routing/mês**.
+Os caches do servidor (tile 2 min, tempo 5 min por grade) fazem o
+consumo real ficar bem abaixo do número de visitas: tile repetido na
+mesma vista/cidade não chama a TomTom de novo. Ao estourar a cota
+gratuita, as chamadas passam a falhar (tile = 502, tempo = 503, front
+esconde a camada) — não vira cobrança sem você contratar um plano
+pago/crédito na TomTom; confira as condições atuais no painel antes
+de ligar qualquer plano pago. Acompanhe o consumo no Dashboard da
+TomTom (usage por app/chave).
+
+Nota de futuro: a TomTom recomenda as APIs novas "Orbis" para
+integrações novas e mantém as clássicas (as usadas aqui:
+`traffic/map/4/tile/...` e `routing/1/calculateRoute`) suportadas.
+Se um dia migrar, muda só o provider no servidor — o contrato
+público `/public/traffic/*` fica igual.
+
+Testado localmente: build Release 0 erros/avisos; API subida sem
+chave (config `enabled: false`, tile/tempo 503, validações 400) e
+com chave falsa (config `enabled: true`, fonte inalcançável = 502/
+503 gracioso, chave ausente de respostas e log); provider exercitado
+em processo com handler falso (URLs/estilos da TomTom, parse do
+resumo da rota, cache de tile e de grade, upstream 500 = 502).
+**Não testado com chave real** da TomTom nem em produção/Render —
+conferir após colar a chave (passo 4 acima).
