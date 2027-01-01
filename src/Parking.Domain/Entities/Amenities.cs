@@ -11,8 +11,9 @@ namespace Parking.Domain.Entities;
 /// intocados para não invalidar dados já gravados); as 8 seguintes (bits
 /// 8–15) são as de quiosque/bar, as 6 seguintes (bits 16–21) as de
 /// pizzaria/café/estúdio de beleza, as 2 seguintes (bits 22–23) as de
-/// sorveteria, as 2 seguintes (bits 24–25) as de padaria e as 2 últimas
-/// (bits 26–27) as de perfumaria — bits novos só no fim, nunca
+/// sorveteria, as 2 seguintes (bits 24–25) as de padaria, as 2
+/// seguintes (bits 26–27) as de perfumaria e as 2 últimas (bits
+/// 28–29) as de churrascaria — bits novos só no fim, nunca
 /// renumerando os existentes. Quais flags valem para cada
 /// <see cref="PlaceType"/> é regra da Application (código incompatível com
 /// o tipo retorna 400 nomeando o código).
@@ -42,7 +43,7 @@ public enum Amenities
     // Pizzaria / café / estúdio de beleza.
     /// <summary>Entrega em domicílio (pizzaria).</summary>
     Delivery = 1 << 16,
-    /// <summary>Rodízio (pizzaria).</summary>
+    /// <summary>Rodízio (pizzaria e churrascaria).</summary>
     AllYouCanEat = 1 << 17,
     /// <summary>Forno a lenha (pizzaria).</summary>
     WoodFiredOven = 1 << 18,
@@ -50,7 +51,7 @@ public enum Amenities
     RemoteWork = 1 << 19,
     /// <summary>Agendamento online (estúdio de beleza).</summary>
     OnlineBooking = 1 << 20,
-    /// <summary>Estacionamento no local (estúdio de beleza).</summary>
+    /// <summary>Estacionamento no local (estúdio de beleza e churrascaria).</summary>
     OnSiteParking = 1 << 21,
     // Sorveteria.
     /// <summary>Self-service de sorvete por peso (sorveteria).</summary>
@@ -67,4 +68,9 @@ public enum Amenities
     Samples = 1 << 26,
     /// <summary>Embalagem para presente (perfumaria).</summary>
     GiftWrap = 1 << 27,
+    // Churrascaria.
+    /// <summary>Buffet de saladas (churrascaria).</summary>
+    SaladBar = 1 << 28,
+    /// <summary>Ar-condicionado no salão (churrascaria).</summary>
+    AirConditioning = 1 << 29,
 }

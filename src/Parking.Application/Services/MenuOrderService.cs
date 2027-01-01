@@ -150,7 +150,8 @@ public class MenuOrderService(
     /// <summary>Tipos que podem ter comanda digital (comida/bebida; perfumaria fora).</summary>
     public static bool IsFoodType(PlaceType type) => type is
         PlaceType.BeachKiosk or PlaceType.Bar or PlaceType.Pizzeria
-        or PlaceType.Cafe or PlaceType.IceCreamShop or PlaceType.Bakery;
+        or PlaceType.Cafe or PlaceType.IceCreamShop or PlaceType.Bakery
+        or PlaceType.Steakhouse;
 
     // ----- dono: configuração -----
 

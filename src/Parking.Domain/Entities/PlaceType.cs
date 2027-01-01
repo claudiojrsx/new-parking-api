@@ -10,7 +10,8 @@ namespace Parking.Domain.Entities;
 /// - os demais (<see cref="BeachKiosk"/>, <see cref="Bar"/>,
 ///   <see cref="Pizzeria"/>, <see cref="Cafe"/>,
 ///   <see cref="BeautyStudio"/>, <see cref="IceCreamShop"/>,
-///   <see cref="Bakery"/> e <see cref="Perfumery"/>): faixa de preço
+///   <see cref="Bakery"/>, <see cref="Perfumery"/> e
+///   <see cref="Steakhouse"/>): faixa de preço
 ///   (<see cref="ParkingLot.PriceLevel"/>, 1–4), movimento ao vivo
 ///   (<see cref="ParkingLot.LiveStatus"/>), cardápio/lista de serviços,
 ///   sem vagas nem tabela de preços.
@@ -18,7 +19,8 @@ namespace Parking.Domain.Entities;
 /// O tipo é <b>imutável</b> depois da criação (a Application recusa edição
 /// com tipo diferente) e é gravado como texto na coluna <c>Type</c> de
 /// <c>ParkingLots</c> ("parking"/"beachKiosk"/"bar"/"pizzeria"/"cafe"/
-/// "beautyStudio"/"iceCreamShop"/"bakery"/"perfumery" — os mesmos códigos da
+/// "beautyStudio"/"iceCreamShop"/"bakery"/"perfumery"/"steakhouse" — os
+/// mesmos códigos da
 /// API; o mapeamento fica na configuração do EF, na Infrastructure).
 /// Registros anteriores a esta etapa nascem como <see cref="Parking"/>
 /// pelo default da coluna. As rotas e tabelas mantêm os nomes históricos
@@ -35,6 +37,7 @@ public enum PlaceType
     IceCreamShop = 6,
     Bakery = 7,
     Perfumery = 8,
+    Steakhouse = 9,
 }
 
 /// <summary>

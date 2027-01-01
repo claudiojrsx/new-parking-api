@@ -507,6 +507,7 @@ public class AccountService(
         PlaceType.IceCreamShop => "iceCreamShop",
         PlaceType.Bakery => "bakery",
         PlaceType.Perfumery => "perfumery",
+        PlaceType.Steakhouse => "steakhouse",
         _ => "parking",
     };
 

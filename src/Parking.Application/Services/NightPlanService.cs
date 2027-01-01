@@ -8,7 +8,7 @@ namespace Parking.Application.Services;
 /// "Noite completa" (GET /public/parking-lots/{id}/night-plan, sem
 /// login): a partir de um destino que não é estacionamento (bar,
 /// quiosque de praia, pizzaria, café, estúdio de beleza, sorveteria,
-/// padaria ou perfumaria),
+/// padaria, perfumaria ou churrascaria),
 /// sugere os
 /// estacionamentos perto dele para a pessoa deixar o carro e ir a pé.
 ///

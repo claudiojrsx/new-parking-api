@@ -974,6 +974,7 @@ public class NotificationService(
         PlaceType.IceCreamShop => "sorveteria",
         PlaceType.Bakery => "padaria",
         PlaceType.Perfumery => "perfumaria",
+        PlaceType.Steakhouse => "churrascaria",
         _ => "estacionamento",
     };
 

@@ -193,9 +193,9 @@ builder.Services.AddSwaggerGen(options =>
         Title = "Maré API",
         Version = "v1",
         Description = "Backend do Maré: busca pública de estacionamentos, quiosques de praia, bares, " +
-                      "pizzarias, cafés, estúdios de beleza, sorveterias, padarias e perfumarias " +
-                      "(sem login, /public/parking-lots — filtre por type=parking|beachKiosk|bar|pizzeria|cafe|beautyStudio|iceCreamShop|bakery|perfumery " +
-                      "ou lista com OU, ex.: type=bar,pizzeria,cafe,iceCreamShop,bakery), área do dono " +
+                      "pizzarias, cafés, estúdios de beleza, sorveterias, padarias, perfumarias e churrascarias " +
+                      "(sem login, /public/parking-lots — filtre por type=parking|beachKiosk|bar|pizzeria|cafe|beautyStudio|iceCreamShop|bakery|perfumery|steakhouse " +
+                      "ou lista com OU, ex.: type=bar,pizzeria,cafe,iceCreamShop,bakery,steakhouse), área do dono " +
                       "com autenticação JWT e CRUD (/parking-lots) e conta opcional do visitante (/me: favoritos, " +
                       "cupons e avaliações sincronizados e central de alertas em /me/notifications; " +
                       "pegar cupom e avaliar aceitam JWT opcional; reservar mesa/vaga/horário exige login: " +

@@ -9,7 +9,7 @@ namespace Parking.Api.Controllers;
 /// <summary>
 /// Busca pública de locais (sem login): estacionamentos, quiosques de
 /// praia, bares, pizzarias, cafés, estúdios de beleza, sorveterias,
-/// padarias e perfumarias. Só
+/// padarias, perfumarias e churrascarias. Só
 /// ativos, sem
 /// dados do dono. A rota mantém o nome histórico /public/parking-lots
 /// para todos os tipos.
@@ -129,9 +129,9 @@ public class PublicParkingLotsController(
     /// <summary>
     /// Lista locais ativos de todos os tipos. Todos os parâmetros são
     /// opcionais: type (parking, beachKiosk, bar, pizzeria, cafe,
-    /// beautyStudio, iceCreamShop, bakery ou perfumery; omitido, vazio ou all = todos; ou
+    /// beautyStudio, iceCreamShop, bakery, perfumery ou steakhouse; omitido, vazio ou all = todos; ou
     /// lista separada por vírgula com lógica OU entre tipos, ex.:
-    /// type=bar,pizzeria,cafe,iceCreamShop,bakery — item inválido/vazio é 400,
+    /// type=bar,pizzeria,cafe,iceCreamShop,bakery,steakhouse — item inválido/vazio é 400,
     /// duplicados são deduplicados), search (nome/endereço/bairro/descrição/
     /// etiquetas, sem diferenciar acentos), neighborhood,
     /// latitude+longitude (juntas; ordena por distância e preenche
@@ -312,7 +312,7 @@ public class PublicParkingLotsController(
 
     /// <summary>
     /// "Noite completa" do destino (bar, quiosque, pizzaria, café,
-    /// estúdio de beleza, sorveteria, padaria ou perfumaria; sem login): o destino e os
+    /// estúdio de beleza, sorveteria, padaria, perfumaria ou churrascaria; sem login): o destino e os
     /// estacionamentos ativos/aprovados perto dele, ranqueados para a
     /// noite (aberto agora conhecido e com vaga conhecida primeiro,
     /// distância pesando forte, cupom pegável/reserva como empurrão —
