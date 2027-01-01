@@ -136,6 +136,24 @@ public interface IPasswordResetTokenRepository
     Task SaveChangesAsync(CancellationToken cancellationToken = default);
 }
 
+/// <summary>
+/// Projeção leve de um local público para o mapa de calor de
+/// movimento: só o que o cálculo de intensidade usa (tipo, coordenada
+/// pública, movimento informado e ocupação de vagas), sem carregar
+/// fotos/horários/cardápio nem dado do dono. Quem filtra frescor
+/// (janela de horas), recorte do mapa e intensidade é o serviço.
+/// </summary>
+public record LiveMovementProjection(
+    Guid Id,
+    PlaceType Type,
+    double Latitude,
+    double Longitude,
+    LiveStatus LiveStatus,
+    DateTime? LiveStatusUpdatedAt,
+    int? TotalSpots,
+    int? AvailableSpots,
+    DateTime? AvailabilityUpdatedAt);
+
 public interface IParkingLotRepository
 {
     /// <summary>Estacionamentos ativos do dono, com preços e disponibilidade.</summary>
@@ -150,6 +168,17 @@ public interface IParkingLotRepository
 
     /// <summary>Estacionamento ativo por id para a busca pública (somente leitura); null se não existir ou estiver inativo.</summary>
     Task<ParkingLot?> GetActiveByIdAsync(Guid id, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Projeção leve dos locais ativos e aprovados que têm algum sinal
+    /// de movimento (movimento informado diferente de Unknown ou
+    /// vagas com total conhecido maior que zero), para o mapa de calor
+    /// público. Somente leitura, sem filhos: uma consulta projetada
+    /// só com as colunas do cálculo. Frescor/recorte/intensidade são
+    /// do serviço — aqui volta todo sinal existente, mesmo velho.
+    /// </summary>
+    Task<IReadOnlyList<LiveMovementProjection>> ListPublicLiveMovementAsync(
+        CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Estacionamentos ativos dos ids dados (favoritos do aparelho, somente

@@ -35,6 +35,10 @@ public class PublicTrafficController(
     // Rota é clique ocasional com cache de grade, igual ao tempo de
     // carro, mas a resposta é maior: 30/min é folga de sobra.
     private const int MaxRoutesPerMinutePerIp = 30;
+    // Raio de alcance é clique ocasional, mas um pedido pode disparar
+    // até 3 chamadas à TomTom (faixas 5/10/15, cacheadas por grade):
+    // 20/min por IP cobre uso real e corta varredura de isócronas.
+    private const int MaxReachableRangesPerMinutePerIp = 20;
 
     private bool TryConsumeBudget(string bucket, int maxPerMinute)
     {
@@ -132,9 +136,12 @@ public class PublicTrafficController(
     /// (?fromLat=&amp;fromLng=&amp;toLat=&amp;toLng=): resumo
     /// { minutes, delayMinutes, distanceKm } mais points, a linha da
     /// rota ([lat, lng]) para desenhar no mapa da Maré sem sair do
-    /// sistema. Mesmas regras do tempo de carro: grade de 3 casas,
-    /// cache ~5 min, máximo de 600 km em linha reta (400), sem chave
-    /// ou fonte fora = 503 gracioso.
+    /// sistema, e steps, o passo a passo das manobras em pt-BR
+    /// (instruction, maneuver, street, distâncias em metros etc.;
+    /// steps null = fonte sem instruções, a linha continua válida).
+    /// Mesmas regras do tempo de carro: grade de 3 casas, cache
+    /// ~5 min, máximo de 600 km em linha reta (400), sem chave ou
+    /// fonte fora = 503 gracioso.
     /// </summary>
     [HttpGet("route")]
     [ProducesResponseType(typeof(PublicRouteResponse), StatusCodes.Status200OK)]
@@ -154,6 +161,42 @@ public class PublicTrafficController(
 
         var result = await trafficService.GetRouteAsync(
             fromLat, fromLng, toLat, toLng, cancellationToken);
+        Response.Headers.CacheControl = "public, max-age=300";
+        return Ok(result);
+    }
+
+    /// <summary>
+    /// Raio de alcance de carro (isócrona com trânsito atual) a
+    /// partir da origem (?lat=&amp;lng=&amp;minutes=5,10,15&amp;mode=car):
+    /// { mode: "car", center: [lat, lng], ranges: [{ minutes,
+    /// boundary: [[lat, lng], ...] }] }, contorno fechado por faixa.
+    /// minutes é opcional (omitido = 5,10,15; só esses valores, outro
+    /// = 400) e mode é opcional (omitido ou "car"); mode=pedestrian
+    /// é 400 porque a TomTom não calcula isócrona para pedestre — a
+    /// pé o front desenha círculo estimado rotulado como estimativa,
+    /// sem fingir alcance por vias. Origem arredondada a 3 casas,
+    /// cache ~5 min por grade+faixa; resposta pode vir parcial (só
+    /// as faixas que a fonte entregou); sem chave ou todas as faixas
+    /// falhando = 503 gracioso. Atribuição na UI: "Alcance: TomTom".
+    /// </summary>
+    [HttpGet("reachable-range")]
+    [ProducesResponseType(typeof(PublicReachableRangeResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
+    public async Task<ActionResult<PublicReachableRangeResponse>> GetReachableRange(
+        [FromQuery] double? lat,
+        [FromQuery] double? lng,
+        [FromQuery] string? minutes,
+        [FromQuery] string? mode,
+        CancellationToken cancellationToken = default)
+    {
+        if (!TryConsumeBudget("reachable-range", MaxReachableRangesPerMinutePerIp))
+            return StatusCode(StatusCodes.Status429TooManyRequests,
+                new { error = "Muitos pedidos de raio de alcance. Aguarde um minuto e tente de novo." });
+
+        var result = await trafficService.GetReachableRangeAsync(
+            lat, lng, minutes, mode, cancellationToken);
         Response.Headers.CacheControl = "public, max-age=300";
         return Ok(result);
     }

@@ -236,6 +236,9 @@ para cair no ponto correto do mapa. Para ver só um tipo:
 | GET | `/public/traffic/config` | — | Trânsito TomTom ligado no servidor? `{ enabled }` (sem chave = `false`, front esconde a camada) — seção **Trânsito TomTom** |
 | GET | `/public/traffic/tiles/{flow\|incidents}/{z}/{x}/{y}.png` | — | Tile PNG de trânsito (proxy TomTom com cache ~2 min; zoom 0–22, fora da grade = 400; sem chave = 503, fonte fora = 502) — seção **Trânsito TomTom** |
 | GET | `/public/traffic/drive-time?fromLat=&fromLng=&toLat=&toLng=` | — | Tempo de carro com trânsito `{ minutes, delayMinutes, distanceKm }` (TomTom Routing, cache ~5 min por grade; coordenada inválida/>600 km = 400; sem chave/fonte fora = 503) — seção **Trânsito TomTom** |
+| GET | `/public/traffic/route?fromLat=&fromLng=&toLat=&toLng=` | — | Rota de carro com trânsito: resumo + `points` (linha `[lat,lng]`) + `steps` (passo a passo das manobras em pt-BR; `steps: null` = fonte sem instruções) — seção **Trânsito TomTom** |
+| GET | `/public/traffic/reachable-range?lat=&lng=&minutes=5,10,15&mode=car` | — | Raio de alcance de carro (isócrona TomTom com trânsito): `{ mode, center, ranges: [{ minutes, boundary }] }`, só faixas 5/10/15; `mode=pedestrian` = 400 (fonte não calcula a pé) — seção **Trânsito TomTom** |
+| GET | `/public/parking-lots/heatmap?maxAgeHours=&minLat=&maxLat=&minLng=&maxLng=` | — | **Mapa de calor de movimento**: pontos leves `{ id, type, latitude, longitude, intensity, source, liveStatus, updatedAt }` de locais aprovados com movimento recente/ocupação de vagas (cache ~1 min) — seção **Trânsito TomTom** |
 | GET | `/public/parking-lots/{id}/night-plan?radiusKm=&limit=` | — | **Noite completa**: estacionamentos perto do destino (bar/quiosque/pizzaria/café/estúdio/sorveteria/padaria), ranqueados (aberto agora + vaga conhecida, distância, cupom/reserva) — seção **Noite completa** |
 | GET | `/public/parking-lots/{id}/events` | — | Agenda pública de eventos: ocorrências dos ativos em 14 dias (hoje até hoje+13, America/Sao_Paulo; a de ontem ainda rolando entra) — seção **Agenda de eventos e happy hour** |
 | GET | `/public/parking-lots/{id}/coupons` | — | Campanhas de cupom ativas na janela (esgotada marcada `exhausted`) — seção **Cupons** |
@@ -3674,8 +3677,11 @@ real, produção/Render/Neon e o front.
 
 ## Trânsito TomTom: tiles + tempo de carro (31/12/2026)
 
-Camada de trânsito no mapa e tempo de carro até o local, via
-[TomTom](https://docs.tomtom.com) (Traffic API + Routing API), com a
+Camada de trânsito no mapa, tempo de carro até o local, rota com
+passo a passo em pt-BR, raio de alcance de carro (isócrona) e mapa
+de calor de movimento dos locais, via
+[TomTom](https://docs.tomtom.com) (Traffic API + Routing API; o mapa
+de calor é dado da própria Maré), com a
 **chave só no servidor**: o navegador nunca vê a chave — pede tudo à
 própria API, que faz proxy. Sem chave configurada a API sobe normal e
 a camada fica desligada graciosa (o front esconde), igual ao push sem
@@ -3711,10 +3717,76 @@ VAPID. Sem migration e sem tabela nova.
   colada no destino (<50 m) responde zeros sem gastar chamada; sem
   chave ou fonte fora = 503 gracioso.
 
+- **`GET /public/traffic/route?fromLat=&fromLng=&toLat=&toLng=`** →
+  resumo igual ao tempo de carro mais `points` (linha da rota como
+  pares `[latitude, longitude]`, no máximo ~1.500 pontos amostrados)
+  e `steps`, o **passo a passo das manobras em pt-BR**
+  (`instructionsType=text&language=pt-BR` na mesma chamada da
+  geometria, sem custo extra de cota). Cada passo traz
+  `instruction` (texto pronto, ex.: "Vire à direita na Rua Oswaldo
+  Cruz"; sem texto da fonte, o servidor monta um curto em pt-BR do
+  código da manobra), `maneuver` (código da TomTom: `DEPART`,
+  `TURN_RIGHT`, `ROUNDABOUT_RIGHT`, `ARRIVE` etc. — o front mapeia
+  para seta/ícone e trata código desconhecido como seguir em
+  frente), `instructionType`, `street`, `roadNumbers`,
+  `signpostText`, `exitNumber`, `roundaboutExitNumber`,
+  `distanceFromStartMeters`, `distanceFromPreviousMeters` ("em
+  300 m, vire..."), `distanceToNextMeters` (`null` na chegada),
+  `travelTimeFromStartSeconds` e `latitude`/`longitude` do ponto da
+  manobra (campos sem dado vêm `null`/lista vazia). Teto de 500
+  passos. `steps: null` = a fonte não trouxe instruções (a linha
+  continua válida, o front esconde a lista) — campo novo e opcional,
+  front antigo que só lê resumo/`points` não quebra. Mesmas regras
+  do tempo de carro (grade de 3 casas, cache ~5 min, 600 km, 503
+  gracioso); origem colada no destino responde passo único de
+  chegada sem gastar cota. Atribuição na UI: "Rota: TomTom".
+- **`GET /public/traffic/reachable-range?lat=&lng=&minutes=5,10,15&mode=car`**
+  → **raio de alcance de carro** (isócrona com o trânsito atual,
+  `calculateReachableRange` com orçamento de tempo):
+  `{ "mode": "car", "center": [lat, lng], "ranges": [{ "minutes": 5,
+  "boundary": [[lat, lng], ...] }, ...] }`, contorno fechado (último
+  ponto repete o primeiro) e amostrado para no máximo ~1.000 pontos
+  por faixa. `minutes` é opcional (omitido = `5,10,15`; só esses
+  valores, outro = 400) e `mode` é opcional (omitido ou `car`).
+  **A pé não existe neste endpoint**: a TomTom proíbe
+  `travelMode=pedestrian`/`bicycle` no `calculateReachableRange`,
+  então `mode=pedestrian` é 400 explicando o limite — a pé o front
+  desenha círculo estimado rotulado como estimativa, sem fingir
+  alcance por vias. Origem arredondada a 3 casas, cache ~5 min por
+  grade+faixa, faixas buscadas em paralelo e resposta pode vir
+  **parcial** (só as faixas que a fonte entregou; todas falhando ou
+  sem chave = 503). O polígono é aproximação da fonte (pode incluir
+  trecho inalcançável e omitir alcançável): a UI apresenta como
+  "alcance aproximado". Atribuição na UI: "Alcance: TomTom". Cada
+  faixa sem cache é 1 chamada de Routing na cota (pedir as três de
+  uma vez = até 3).
+- **`GET /public/parking-lots/heatmap?maxAgeHours=&minLat=&maxLat=&minLng=&maxLng=`**
+  → **mapa de calor de movimento** (não usa TomTom nem chave):
+  `{ "generatedAt": "...", "maxAgeHours": 24, "totalPoints": N,
+  "points": [{ "id", "type", "latitude", "longitude",
+  "intensity": 0–1, "source": "liveStatus"|"parkingOccupancy",
+  "liveStatus", "updatedAt" }] }`. Só local ativo e aprovado, só
+  coordenada pública e intensidade — nenhum dado pessoal/do dono.
+  Intensidade: movimento informado pelo dono (`quiet` 0,35,
+  `moderate` 0,65, `busy` 1,0) ou, no estacionamento, ocupação das
+  vagas (`1 − livres/total`, só com total conhecido maior que zero;
+  vazio/ocupação 0 e total desconhecido ficam fora; `liveStatus`
+  vem `null` no estacionamento, sem rótulo inventado). **Frescor**:
+  só entra sinal informado nas últimas `maxAgeHours` horas (padrão
+  24, aceito de 1 a 168, fora = 400) — movimento velho não pinta o
+  mapa como se fosse agora; sinal sem carimbo fica fora. Recorte
+  opcional do mapa com os quatro limites juntos (parcial/invertido
+  = 400). Teto de 2.000 pontos (maior intensidade primeiro;
+  `totalPoints` maior que `points.length` = truncado). Cache ~1 min
+  no servidor (por janela+recorte) e `Cache-Control: public,
+  max-age=60`. Lista vazia é resposta normal (sem movimento recente
+  informado), não erro.
+
 Freio anti-abuso por IP (só memória, IP nunca gravado): 600
-tiles/min e 60 tempos/min por IP — folga para uso real (uma tela de
+tiles/min, 60 tempos/min, 30 rotas/min, 20 raios de alcance/min e
+60 mapas de calor/min por IP — folga para uso real (uma tela de
 mapa pede dezenas de tiles), corte para varredura queimando cota.
-Timeouts curtos (tile 5 s, rota 8 s): trânsito atrasado é pior que
+Timeouts curtos (tile 5 s, rota 8 s, isócrona 9 s): trânsito atrasado é pior que
 camada escondida. Falha da fonte não é cacheada; a próxima chamada
 tenta de novo. Log do servidor nunca traz chave, URL da TomTom,
 coordenada nem corpo da resposta (o log padrão do HttpClient é
@@ -3789,5 +3861,14 @@ com chave falsa (config `enabled: true`, fonte inalcançável = 502/
 503 gracioso, chave ausente de respostas e log); provider exercitado
 em processo com handler falso (URLs/estilos da TomTom, parse do
 resumo da rota, cache de tile e de grade, upstream 500 = 502).
-**Não testado com chave real** da TomTom nem em produção/Render —
-conferir após colar a chave (passo 4 acima).
+Passo a passo/isócrona/mapa de calor (01/01/2027): harness em
+processo com handler falso da TomTom (parse das instruções pt-BR,
+distâncias entre manobras, fallback sem `message`, contorno fechado
+da isócrona, faixa falhando = resposta parcial, `mode=pedestrian`/
+`minutes` inválido = 400) e repositório do calor em SQLite
+descartável (projeção só de aprovado com sinal, intensidades,
+frescor de 24 h, recorte e validações), mais HTTP local da API
+(config, 400s novos e 503 gracioso com a fonte inalcançável do
+sandbox de teste). **Não testado com chave real** da TomTom nem em
+produção/Render — conferir após colar a chave (passo 4 acima) e
+após cada deploy (rota com `steps`, isócrona e calor em produção).

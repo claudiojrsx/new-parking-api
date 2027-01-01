@@ -34,6 +34,27 @@ public class PublicParkingLotsController(
     // ser inflada por robô, e o painel é lido com esse desconto.
     private const int MaxEventsPerMinutePerIp = 300;
 
+    // Limite anti-abuso do mapa de calor: retrato leve e cacheado por
+    // ~1 min, mas sem freio viraria varredura de recortes queimando
+    // banco; 60/min por IP (só memória) é folga para abrir/atualizar
+    // a camada no mapa.
+    private const int MaxHeatmapPerMinutePerIp = 60;
+
+    private bool TryConsumeHeatmapBudget()
+    {
+        var ip = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "desconhecido";
+        var key = $"heatmap:{ip}";
+        var used = cache.GetOrCreate(key, entry =>
+        {
+            entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(1);
+            return 0;
+        });
+        if (used + 1 > MaxHeatmapPerMinutePerIp)
+            return false;
+        cache.Set(key, used + 1, TimeSpan.FromMinutes(1));
+        return true;
+    }
+
     private bool TryConsumeEventBudget(int eventCount)
     {
         var ip = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "desconhecido";
@@ -181,6 +202,53 @@ public class PublicParkingLotsController(
     public async Task<ActionResult<IReadOnlyList<PublicCityResponse>>> Cities(
         CancellationToken cancellationToken = default) =>
         Ok(await parkingLotService.ListPublicCitiesAsync(cancellationToken));
+
+    /// <summary>
+    /// Mapa de calor de movimento (camada do mapa): pontos leves
+    /// { id, type, latitude, longitude, intensity (0–1), source
+    /// ("liveStatus"|"parkingOccupancy"), liveStatus, updatedAt }
+    /// dos locais ativos e aprovados com movimento informado
+    /// recentemente (quiet 0,35, moderate 0,65, busy 1,0) ou ocupação
+    /// de vagas conhecida no estacionamento. Parâmetros opcionais:
+    /// maxAgeHours (janela de frescor, padrão 24, de 1 a 168) e
+    /// recorte minLat/maxLat/minLng/maxLng (os quatro juntos).
+    /// Resposta { generatedAt, maxAgeHours, totalPoints, points },
+    /// cacheada ~1 min no servidor e no navegador; lista vazia é
+    /// normal (sem movimento recente informado). Sem dado pessoal nem
+    /// do dono — só coordenada pública do local e intensidade.
+    /// </summary>
+    [HttpGet("heatmap")]
+    [ProducesResponseType(typeof(PublicHeatmapResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    public async Task<ActionResult<PublicHeatmapResponse>> Heatmap(
+        [FromQuery] int? maxAgeHours,
+        [FromQuery] double? minLat,
+        [FromQuery] double? maxLat,
+        [FromQuery] double? minLng,
+        [FromQuery] double? maxLng,
+        CancellationToken cancellationToken = default)
+    {
+        if (!TryConsumeHeatmapBudget())
+            return StatusCode(StatusCodes.Status429TooManyRequests,
+                new { error = "Muitos pedidos do mapa de calor. Aguarde um minuto e tente de novo." });
+
+        // Cache curto por janela+recorte (grade de 3 casas no recorte,
+        // igual ao resto do mapa): movimento muda devagar e a camada
+        // pode ser aberta por muita gente ao mesmo tempo. Parâmetro
+        // inválido nunca entra no cache (o serviço lança 400 antes).
+        var cacheKey = FormattableString.Invariant(
+            $"heatmap-response:{maxAgeHours?.ToString() ?? "padrao"}:{minLat:F3}:{maxLat:F3}:{minLng:F3}:{maxLng:F3}");
+        if (!cache.TryGetValue(cacheKey, out PublicHeatmapResponse? result)
+            || result is null)
+        {
+            result = await parkingLotService.GetPublicHeatmapAsync(
+                maxAgeHours, minLat, maxLat, minLng, maxLng, cancellationToken);
+            cache.Set(cacheKey, result, TimeSpan.FromMinutes(1));
+        }
+        Response.Headers.CacheControl = "public, max-age=60";
+        return Ok(result);
+    }
 
     /// <summary>
     /// Locais ativos de uma lista de ids (favoritos do aparelho):

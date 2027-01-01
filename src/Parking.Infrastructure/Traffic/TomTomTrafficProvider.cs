@@ -19,6 +19,14 @@ namespace Parking.Infrastructure.Traffic;
 ///   com traffic=true, travelMode=car, routeType=fastest e
 ///   routeRepresentation=summaryOnly (só o resumo: tempo, atraso e
 ///   distância — sem geometria, resposta pequena e cota igual).
+/// - Rota: o mesmo calculateRoute sem summaryOnly (geometria) e com
+///   instructionsType=text&amp;language=pt-BR (passo a passo das
+///   manobras em português brasileiro, na mesma chamada — sem custo
+///   extra de cota).
+/// - Raio de alcance: {BaseUrl}/routing/1/calculateReachableRange/
+///   {origem}/json com timeBudgetInSec (5/10/15 min), traffic=true,
+///   travelMode=car, routeType=fastest e smoothing=weak. Só carro:
+///   a TomTom proíbe pedestrian/bicycle neste serviço.
 ///
 /// Decisões fechadas da etapa:
 /// - A chave vai só na query da chamada servidor→TomTom. Nunca é
@@ -53,6 +61,9 @@ public class TomTomTrafficProvider(HttpClient httpClient, TomTomOptions options,
     private static readonly TimeSpan DriveTimeCacheTtl = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan TileTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan RouteTimeout = TimeSpan.FromSeconds(8);
+    // Isócrona é cálculo mais pesado que rota: 9 s (teto do HttpClient
+    // é 10 s no registro).
+    private static readonly TimeSpan ReachableRangeTimeout = TimeSpan.FromSeconds(9);
 
     // Tetos de memória: tile PNG 256×256 real tem poucos KB (transparente
     // na maior parte); 2.000 tiles cobrem várias cidades/zooms por 2 min
@@ -60,19 +71,30 @@ public class TomTomTrafficProvider(HttpClient httpClient, TomTomOptions options,
     private const int MaxTileCacheEntries = 2000;
     private const int MaxDriveTimeCacheEntries = 1000;
     private const int MaxRouteCacheEntries = 500;
+    private const int MaxReachableRangeCacheEntries = 500;
     // Teto de pontos da linha devolvida ao front (amostragem mantém
     // início/fim): rota longa da TomTom traz milhares de pontos e o
     // desenho no celular não precisa de todos.
     private const int MaxTileBytes = 512 * 1024;
     private const int MaxRouteBytes = 256 * 1024;
-    private const int MaxRouteGeometryBytes = 2 * 1024 * 1024;
+    // Geometria + passo a passo: teto maior que o da rota sem
+    // instruções, ainda limitado contra corpo gigante da fonte.
+    private const int MaxRouteGeometryBytes = 3 * 1024 * 1024;
+    private const int MaxReachableRangeBytes = 2 * 1024 * 1024;
     private const int MaxRoutePoints = 1500;
+    // Teto de manobras do passo a passo (rota urbana real fica muito
+    // abaixo; rota de centenas de km truncaria no teto).
+    private const int MaxRouteSteps = 500;
+    // Teto de pontos do contorno da isócrona devolvido ao front.
+    private const int MaxReachableRangePoints = 1000;
 
     private static readonly BoundedCache<byte[]> TileCache = new(MaxTileCacheEntries);
     private static readonly BoundedCache<PublicDriveTimeResponse> DriveTimeCache =
         new(MaxDriveTimeCacheEntries);
     private static readonly BoundedCache<PublicRouteResponse> RouteCache =
         new(MaxRouteCacheEntries);
+    private static readonly BoundedCache<PublicReachableRangeResponse>
+        ReachableRangeCache = new(MaxReachableRangeCacheEntries);
 
     public bool Enabled => options.Enabled;
 
@@ -106,6 +128,16 @@ public class TomTomTrafficProvider(HttpClient httpClient, TomTomOptions options,
             DriveTimeCacheTtl,
             () => FetchRouteAsync(fromLatitude, fromLongitude,
                 toLatitude, toLongitude),
+            cancellationToken);
+
+    public Task<PublicReachableRangeResponse?> GetReachableRangeAsync(
+        double latitude, double longitude, int minutes,
+        CancellationToken cancellationToken = default) =>
+        ReachableRangeCache.GetOrFetchAsync(
+            string.Create(CultureInfo.InvariantCulture,
+                $"car/{minutes}/{latitude:F3},{longitude:F3}"),
+            DriveTimeCacheTtl,
+            () => FetchReachableRangeAsync(latitude, longitude, minutes),
             cancellationToken);
 
     private async Task<byte[]?> FetchTileAsync(string layer, int zoom, int x, int y)
@@ -186,10 +218,13 @@ public class TomTomTrafficProvider(HttpClient httpClient, TomTomOptions options,
     }
 
     /// <summary>
-    /// Rota completa (sem summaryOnly): resumo + geometria dos legs.
-    /// A linha é amostrada para no máximo MaxRoutePoints pontos
-    /// (início/fim sempre presentes) e coordenadas fora do globo ou
-    /// geometria vazia viram falha graciosa (null).
+    /// Rota completa (sem summaryOnly): resumo + geometria dos legs +
+    /// passo a passo (instructionsType=text, language=pt-BR, na mesma
+    /// chamada). A linha é amostrada para no máximo MaxRoutePoints
+    /// pontos (início/fim sempre presentes) e coordenadas fora do
+    /// globo ou geometria vazia viram falha graciosa (null).
+    /// Instruções ausentes/ilegíveis NÃO derrubam a rota: Steps volta
+    /// null e o front esconde a lista.
     /// </summary>
     private async Task<PublicRouteResponse?> FetchRouteAsync(
         double fromLatitude, double fromLongitude,
@@ -200,7 +235,7 @@ public class TomTomTrafficProvider(HttpClient httpClient, TomTomOptions options,
             return null;
 
         var url = string.Create(CultureInfo.InvariantCulture,
-            $"{baseUrl}/routing/1/calculateRoute/{fromLatitude:F3},{fromLongitude:F3}:{toLatitude:F3},{toLongitude:F3}/json?key={Uri.EscapeDataString(options.ApiKey.Trim())}&traffic=true&travelMode=car&routeType=fastest");
+            $"{baseUrl}/routing/1/calculateRoute/{fromLatitude:F3},{fromLongitude:F3}:{toLatitude:F3},{toLongitude:F3}/json?key={Uri.EscapeDataString(options.ApiKey.Trim())}&traffic=true&travelMode=car&routeType=fastest&instructionsType=text&language=pt-BR");
 
         var body = await FetchBytesAsync("rota-geometria", url, RouteTimeout,
             MaxRouteGeometryBytes, expectImage: false);
@@ -263,14 +298,7 @@ public class TomTomTrafficProvider(HttpClient httpClient, TomTomOptions options,
                 return null;
             }
 
-            if (points.Count > MaxRoutePoints)
-            {
-                var step = (double)(points.Count - 1) / (MaxRoutePoints - 1);
-                var sampled = new List<double[]>(MaxRoutePoints);
-                for (var i = 0; i < MaxRoutePoints; i++)
-                    sampled.Add(points[(int)Math.Round(i * step)]);
-                points = sampled;
-            }
+            points = SamplePoints(points, MaxRoutePoints);
 
             var delaySeconds = GetDouble(summary, "trafficDelayInSeconds");
             return new PublicRouteResponse(
@@ -279,7 +307,8 @@ public class TomTomTrafficProvider(HttpClient httpClient, TomTomOptions options,
                     ? Math.Round(delaySeconds.Value / 60, 1, MidpointRounding.AwayFromZero)
                     : null,
                 Math.Round(lengthMeters.Value / 1000, 2, MidpointRounding.AwayFromZero),
-                points);
+                points,
+                ParseSteps(routes[0]));
         }
         catch (JsonException)
         {
@@ -288,6 +317,269 @@ public class TomTomTrafficProvider(HttpClient httpClient, TomTomOptions options,
                 "rota indisponível.");
             return null;
         }
+    }
+
+    /// <summary>
+    /// Passo a passo de routes[0].guidance.instructions (pedido com
+    /// instructionsType=text e language=pt-BR): texto pronto da
+    /// fonte, código da manobra, rua/via, placa, saída e distâncias
+    /// derivadas do routeOffsetInMeters de cada instrução (da
+    /// anterior até esta e desta até a próxima). Guidance ausente,
+    /// vazio ou sem instrução aproveitável = null (rota sem lista,
+    /// não falha). Instrução sem message ganha texto curto em pt-BR
+    /// montado do código da manobra; textos são aparados e limitados
+    /// em tamanho (corpo da fonte não vira payload sem teto).
+    /// </summary>
+    private static IReadOnlyList<PublicRouteStepResponse>? ParseSteps(JsonElement route)
+    {
+        if (!route.TryGetProperty("guidance", out var guidance)
+            || guidance.ValueKind != JsonValueKind.Object
+            || !guidance.TryGetProperty("instructions", out var instructions)
+            || instructions.ValueKind != JsonValueKind.Array
+            || instructions.GetArrayLength() == 0)
+            return null;
+
+        // Primeira passada: campos crus + offset (distância da origem
+        // até a manobra), para derivar as distâncias entre manobras.
+        var raw = new List<(
+            string? Message, string? Maneuver, string? InstructionType,
+            string? Street, IReadOnlyList<string> RoadNumbers,
+            string? SignpostText, string? ExitNumber,
+            int? RoundaboutExitNumber, int OffsetMeters,
+            int? TravelTimeSeconds, double? Latitude, double? Longitude)>();
+        foreach (var instruction in instructions.EnumerateArray())
+        {
+            if (raw.Count >= MaxRouteSteps)
+                break;
+            if (instruction.ValueKind != JsonValueKind.Object)
+                continue;
+
+            var offset = GetDouble(instruction, "routeOffsetInMeters");
+            double? latitude = null;
+            double? longitude = null;
+            if (instruction.TryGetProperty("point", out var point)
+                && point.ValueKind == JsonValueKind.Object)
+            {
+                var pointLatitude = GetDouble(point, "latitude");
+                var pointLongitude = GetDouble(point, "longitude");
+                if (pointLatitude is >= -90 and <= 90
+                    && pointLongitude is >= -180 and <= 180)
+                {
+                    latitude = pointLatitude;
+                    longitude = pointLongitude;
+                }
+            }
+
+            var roadNumbers = new List<string>();
+            if (instruction.TryGetProperty("roadNumbers", out var numbers)
+                && numbers.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var number in numbers.EnumerateArray())
+                {
+                    if (number.ValueKind == JsonValueKind.String
+                        && CleanText(number.GetString(), 40) is { } cleaned
+                        && roadNumbers.Count < 6)
+                        roadNumbers.Add(cleaned);
+                }
+            }
+
+            var travelTime = GetDouble(instruction, "travelTimeInSeconds");
+            var roundaboutExit = GetDouble(instruction, "roundaboutExitNumber");
+            raw.Add((
+                CleanText(GetString(instruction, "message"), 300),
+                CleanText(GetString(instruction, "maneuver"), 60),
+                CleanText(GetString(instruction, "instructionType"), 60),
+                CleanText(GetString(instruction, "street"), 200),
+                roadNumbers,
+                CleanText(GetString(instruction, "signpostText"), 200),
+                CleanText(GetString(instruction, "exitNumber"), 40),
+                roundaboutExit is >= 0 and <= 99
+                    ? (int)Math.Round(roundaboutExit.Value)
+                    : null,
+                offset is >= 0 ? (int)Math.Round(offset.Value) : 0,
+                travelTime is >= 0 ? (int)Math.Round(travelTime.Value) : null,
+                latitude,
+                longitude));
+        }
+        if (raw.Count == 0)
+            return null;
+
+        var steps = new List<PublicRouteStepResponse>(raw.Count);
+        for (var i = 0; i < raw.Count; i++)
+        {
+            var current = raw[i];
+            var fromPrevious = i == 0
+                ? 0
+                : Math.Max(0, current.OffsetMeters - raw[i - 1].OffsetMeters);
+            int? toNext = i + 1 < raw.Count
+                ? Math.Max(0, raw[i + 1].OffsetMeters - current.OffsetMeters)
+                : null;
+            steps.Add(new PublicRouteStepResponse(
+                current.Message ?? ManeuverFallbackText(current.Maneuver, current.Street),
+                current.Maneuver,
+                current.InstructionType,
+                current.Street,
+                current.RoadNumbers,
+                current.SignpostText,
+                current.ExitNumber,
+                current.RoundaboutExitNumber,
+                current.OffsetMeters,
+                fromPrevious,
+                toNext,
+                current.TravelTimeSeconds,
+                current.Latitude,
+                current.Longitude));
+        }
+        return steps;
+    }
+
+    /// <summary>
+    /// Texto curto em pt-BR para instrução sem message da fonte,
+    /// montado do código da manobra (e da rua, quando nomeada).
+    /// Código desconhecido/ausente vira "Siga em frente" — a lista
+    /// nunca traz passo vazio.
+    /// </summary>
+    private static string ManeuverFallbackText(string? maneuver, string? street)
+    {
+        var text = maneuver switch
+        {
+            "DEPART" => "Saia em direção ao destino",
+            "STRAIGHT" or "FOLLOW" => "Siga em frente",
+            "KEEP_RIGHT" => "Mantenha-se à direita",
+            "BEAR_RIGHT" => "Pegue a bifurcação à direita",
+            "TURN_RIGHT" => "Vire à direita",
+            "SHARP_RIGHT" => "Vire fechado à direita",
+            "KEEP_LEFT" => "Mantenha-se à esquerda",
+            "BEAR_LEFT" => "Pegue a bifurcação à esquerda",
+            "TURN_LEFT" => "Vire à esquerda",
+            "SHARP_LEFT" => "Vire fechado à esquerda",
+            "MAKE_UTURN" or "TRY_MAKE_UTURN" => "Faça o retorno",
+            "ENTER_MOTORWAY" or "ENTER_FREEWAY" or "ENTER_HIGHWAY" =>
+                "Entre na rodovia",
+            "TAKE_EXIT" => "Pegue a saída",
+            "MOTORWAY_EXIT_LEFT" => "Pegue a saída à esquerda",
+            "MOTORWAY_EXIT_RIGHT" => "Pegue a saída à direita",
+            "TAKE_FERRY" => "Pegue a balsa",
+            "ROUNDABOUT_CROSS" => "Atravesse a rotatória",
+            "ROUNDABOUT_RIGHT" => "Na rotatória, pegue a saída à direita",
+            "ROUNDABOUT_LEFT" => "Na rotatória, pegue a saída à esquerda",
+            "ROUNDABOUT_BACK" => "Contorne a rotatória",
+            "SWITCH_PARALLEL_ROAD" => "Pegue a via lateral",
+            "SWITCH_MAIN_ROAD" => "Volte para a via principal",
+            "ENTRANCE_RAMP" => "Pegue a rampa de acesso",
+            "ARRIVE" => "Você chegou ao destino",
+            "ARRIVE_LEFT" => "Você chegou ao destino, à esquerda",
+            "ARRIVE_RIGHT" => "Você chegou ao destino, à direita",
+            "WAYPOINT_LEFT" or "WAYPOINT_RIGHT" or "WAYPOINT_REACHED" =>
+                "Você chegou ao ponto intermediário",
+            _ => "Siga em frente",
+        };
+        return street is null ? $"{text}." : $"{text} ({street}).";
+    }
+
+    /// <summary>
+    /// Uma faixa da isócrona de carro (calculateReachableRange com
+    /// orçamento de tempo): centro + contorno do polígono fechado e
+    /// amostrado para no máximo MaxReachableRangePoints pontos.
+    /// Contorno ausente/curto demais ou centro inválido = null
+    /// (falha graciosa; quem chama pode devolver as outras faixas).
+    /// </summary>
+    private async Task<PublicReachableRangeResponse?> FetchReachableRangeAsync(
+        double latitude, double longitude, int minutes)
+    {
+        var baseUrl = NormalizeBaseUrl();
+        if (baseUrl is null)
+            return null;
+
+        var url = string.Create(CultureInfo.InvariantCulture,
+            $"{baseUrl}/routing/1/calculateReachableRange/{latitude:F3},{longitude:F3}/json?key={Uri.EscapeDataString(options.ApiKey.Trim())}&timeBudgetInSec={minutes * 60}&traffic=true&travelMode=car&routeType=fastest&smoothing=weak");
+
+        var body = await FetchBytesAsync("alcance", url, ReachableRangeTimeout,
+            MaxReachableRangeBytes, expectImage: false);
+        if (body is null)
+            return null;
+
+        try
+        {
+            using var document = JsonDocument.Parse(body);
+            if (document.RootElement.ValueKind != JsonValueKind.Object
+                || !document.RootElement.TryGetProperty("reachableRange", out var range)
+                || range.ValueKind != JsonValueKind.Object
+                || !range.TryGetProperty("center", out var center)
+                || center.ValueKind != JsonValueKind.Object
+                || !range.TryGetProperty("boundary", out var boundary)
+                || boundary.ValueKind != JsonValueKind.Array)
+            {
+                logger.LogWarning(
+                    "Trânsito TomTom: resposta do alcance sem reachableRange; " +
+                    "alcance indisponível.");
+                return null;
+            }
+
+            var centerLatitude = GetDouble(center, "latitude");
+            var centerLongitude = GetDouble(center, "longitude");
+            if (centerLatitude is null or < -90 or > 90
+                || centerLongitude is null or < -180 or > 180)
+                return null;
+
+            var points = new List<double[]>();
+            foreach (var point in boundary.EnumerateArray())
+            {
+                if (point.ValueKind != JsonValueKind.Object)
+                    continue;
+                var pointLatitude = GetDouble(point, "latitude");
+                var pointLongitude = GetDouble(point, "longitude");
+                if (pointLatitude is null or < -90 or > 90
+                    || pointLongitude is null or < -180 or > 180)
+                    continue;
+                if (points.Count > 0
+                    && points[^1][0] == pointLatitude.Value
+                    && points[^1][1] == pointLongitude.Value)
+                    continue;
+                points.Add(new[] { pointLatitude.Value, pointLongitude.Value });
+            }
+            // Polígono precisa de pelo menos um triângulo.
+            if (points.Count < 3)
+            {
+                logger.LogWarning(
+                    "Trânsito TomTom: alcance sem contorno aproveitável; " +
+                    "alcance indisponível.");
+                return null;
+            }
+
+            points = SamplePoints(points, MaxReachableRangePoints);
+            // Contorno fechado para o front desenhar o polígono direto.
+            if (points[0][0] != points[^1][0] || points[0][1] != points[^1][1])
+                points.Add(new[] { points[0][0], points[0][1] });
+
+            return new PublicReachableRangeResponse(
+                "car",
+                new[] { centerLatitude.Value, centerLongitude.Value },
+                new[] { new PublicReachableRangeBandResponse(minutes, points) });
+        }
+        catch (JsonException)
+        {
+            logger.LogWarning(
+                "Trânsito TomTom: resposta do alcance não é JSON válido; " +
+                "alcance indisponível.");
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Amostra a linha/contorno para no máximo maxPoints pontos,
+    /// mantendo início e fim (o desenho no celular não precisa de
+    /// todos os pontos da fonte).
+    /// </summary>
+    private static List<double[]> SamplePoints(List<double[]> points, int maxPoints)
+    {
+        if (points.Count <= maxPoints)
+            return points;
+        var step = (double)(points.Count - 1) / (maxPoints - 1);
+        var sampled = new List<double[]>(maxPoints);
+        for (var i = 0; i < maxPoints; i++)
+            sampled.Add(points[(int)Math.Round(i * step)]);
+        return sampled;
     }
 
     /// <summary>
@@ -377,6 +669,21 @@ public class TomTomTrafficProvider(HttpClient httpClient, TomTomOptions options,
         && value.TryGetDouble(out var number)
             ? number
             : null;
+
+    private static string? GetString(JsonElement element, string property) =>
+        element.TryGetProperty(property, out var value)
+        && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
+
+    /// <summary>Texto da fonte aparado e com teto; vazio/espaços = null.</summary>
+    private static string? CleanText(string? value, int maxLength)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return null;
+        var trimmed = value.Trim();
+        return trimmed.Length <= maxLength ? trimmed : trimmed[..maxLength].TrimEnd();
+    }
 
     /// <summary>
     /// Cache em memória com TTL, teto de entradas e uma busca só por

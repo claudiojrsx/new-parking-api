@@ -924,6 +924,132 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
             .ToList();
     }
 
+    /// <summary>Janela padrão de frescor do mapa de calor, em horas.</summary>
+    public const int DefaultHeatmapMaxAgeHours = 24;
+
+    /// <summary>Teto de pontos devolvidos no mapa de calor (maior intensidade primeiro).</summary>
+    public const int MaxHeatmapPoints = 2000;
+
+    /// <summary>
+    /// Mapa de calor de movimento (GET /public/parking-lots/heatmap):
+    /// pontos leves (coordenada pública + intensidade 0–1) dos locais
+    /// ativos e aprovados com movimento informado recentemente ou, no
+    /// estacionamento, ocupação de vagas conhecida. Regras:
+    /// - Intensidade: quiet 0,35, moderate 0,65, busy 1,0; no
+    ///   estacionamento, ocupação = 1 − livres/total (total conhecido
+    ///   e maior que zero; ocupação 0 fica fora, sem calor).
+    /// - Frescor: só entra sinal informado nas últimas
+    ///   <paramref name="maxAgeHours"/> horas (omitido = 24; aceito de
+    ///   1 a 168, fora = 400) — movimento velho não pinta como agora.
+    ///   Sinal sem carimbo de horário fica fora (não dá para afirmar
+    ///   que é recente).
+    /// - Recorte opcional do mapa: minLat/maxLat/minLng/maxLng, os
+    ///   quatro juntos ou nenhum (parcial ou invertido = 400).
+    /// - Teto de <see cref="MaxHeatmapPoints"/> pontos, maior
+    ///   intensidade primeiro (empate: mais recente primeiro);
+    ///   totalPoints diz quantos casaram antes do teto.
+    /// Lista vazia é normal (sem movimento recente informado).
+    /// </summary>
+    public async Task<PublicHeatmapResponse> GetPublicHeatmapAsync(
+        int? maxAgeHours,
+        double? minLatitude, double? maxLatitude,
+        double? minLongitude, double? maxLongitude,
+        CancellationToken cancellationToken = default)
+    {
+        var windowHours = maxAgeHours ?? DefaultHeatmapMaxAgeHours;
+        if (windowHours is < 1 or > 168)
+            throw new ValidationException(
+                "maxAgeHours deve ser de 1 a 168 (horas).");
+
+        var boundsGiven = new[] { minLatitude, maxLatitude, minLongitude, maxLongitude }
+            .Count(value => value is not null);
+        if (boundsGiven is not (0 or 4))
+            throw new ValidationException(
+                "Recorte do mapa incompleto: informe minLat, maxLat, minLng e maxLng juntos, ou nenhum.");
+        if (boundsGiven == 4)
+        {
+            ValidateHeatmapCoordinate(minLatitude!.Value, -90, 90, "minLat");
+            ValidateHeatmapCoordinate(maxLatitude!.Value, -90, 90, "maxLat");
+            ValidateHeatmapCoordinate(minLongitude!.Value, -180, 180, "minLng");
+            ValidateHeatmapCoordinate(maxLongitude!.Value, -180, 180, "maxLng");
+            if (minLatitude.Value > maxLatitude.Value
+                || minLongitude.Value > maxLongitude.Value)
+                throw new ValidationException(
+                    "Recorte do mapa invertido: minLat/minLng devem ser menores ou iguais a maxLat/maxLng.");
+        }
+
+        var nowUtc = timeProvider.GetUtcNow().UtcDateTime;
+        var cutoffUtc = nowUtc.AddHours(-windowHours);
+        var projections = await parkingLots.ListPublicLiveMovementAsync(cancellationToken);
+
+        var points = new List<PublicHeatmapPointResponse>();
+        foreach (var lot in projections)
+        {
+            if (boundsGiven == 4
+                && (lot.Latitude < minLatitude!.Value || lot.Latitude > maxLatitude!.Value
+                    || lot.Longitude < minLongitude!.Value || lot.Longitude > maxLongitude!.Value))
+                continue;
+
+            if (lot.Type == PlaceType.Parking)
+            {
+                // Estacionamento: calor é ocupação de vagas conhecida.
+                // Total 0/ausente = vagas desconhecidas (nunca lotado
+                // nem vazio); ocupação 0 = vazio, sem movimento.
+                if (lot.TotalSpots is not > 0 || lot.AvailableSpots is null
+                    || lot.AvailabilityUpdatedAt is null)
+                    continue;
+                var updatedAt = AsUtc(lot.AvailabilityUpdatedAt)!.Value;
+                if (updatedAt < cutoffUtc)
+                    continue;
+                var occupancy = 1.0 - (double)lot.AvailableSpots.Value / lot.TotalSpots.Value;
+                if (occupancy <= 0)
+                    continue;
+                points.Add(new PublicHeatmapPointResponse(
+                    lot.Id, PlaceTypeCode(lot.Type), lot.Latitude, lot.Longitude,
+                    Math.Round(Math.Clamp(occupancy, 0, 1), 2, MidpointRounding.AwayFromZero),
+                    "parkingOccupancy", null, updatedAt));
+            }
+            else
+            {
+                if (lot.LiveStatus == LiveStatus.Unknown
+                    || lot.LiveStatusUpdatedAt is null)
+                    continue;
+                var updatedAt = AsUtc(lot.LiveStatusUpdatedAt)!.Value;
+                if (updatedAt < cutoffUtc)
+                    continue;
+                var intensity = lot.LiveStatus switch
+                {
+                    LiveStatus.Quiet => 0.35,
+                    LiveStatus.Moderate => 0.65,
+                    LiveStatus.Busy => 1.0,
+                    _ => 0,
+                };
+                if (intensity <= 0)
+                    continue;
+                points.Add(new PublicHeatmapPointResponse(
+                    lot.Id, PlaceTypeCode(lot.Type), lot.Latitude, lot.Longitude,
+                    intensity, "liveStatus", LiveStatusCode(lot.LiveStatus), updatedAt));
+            }
+        }
+
+        var ordered = points
+            .OrderByDescending(point => point.Intensity)
+            .ThenByDescending(point => point.UpdatedAt)
+            .ToList();
+        return new PublicHeatmapResponse(
+            nowUtc, windowHours, ordered.Count,
+            ordered.Take(MaxHeatmapPoints).ToList());
+    }
+
+    private static void ValidateHeatmapCoordinate(double value, double min, double max,
+        string parameter)
+    {
+        if (!double.IsFinite(value) || value < min || value > max)
+            throw new ValidationException(
+                $"Coordenada inválida em {parameter}. " +
+                $"Use um número entre {min:0} e {max:0}.");
+    }
+
     private static double Median(IEnumerable<double> values)
     {
         var ordered = values.OrderBy(v => v).ToList();

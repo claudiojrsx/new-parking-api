@@ -41,6 +41,30 @@ public class ParkingLotRepository(ParkingDbContext db) : IParkingLotRepository
             .Where(p => !onlyAvailable || (p.Availability != null && p.Availability.AvailableSpots > 0))
             .ToListAsync(cancellationToken);
 
+    // Mapa de calor: projeção só das colunas do cálculo (sem Include
+    // de fotos/horários/preços), só ativo+aprovado e só quem tem sinal
+    // de movimento — movimento informado ou total de vagas conhecido.
+    // O join com Availability é o da navegação 1-para-1 (LEFT JOIN:
+    // local sem registro de vagas volta com os campos de vagas null).
+    public async Task<IReadOnlyList<LiveMovementProjection>> ListPublicLiveMovementAsync(
+        CancellationToken cancellationToken = default) =>
+        await db.ParkingLots
+            .AsNoTracking()
+            .Where(p => p.IsActive && p.ApprovalStatus == PlaceApprovalStatus.Approved)
+            .Where(p => p.LiveStatus != LiveStatus.Unknown
+                || (p.Availability != null && p.Availability.TotalSpots > 0))
+            .Select(p => new LiveMovementProjection(
+                p.Id,
+                p.Type,
+                p.Latitude,
+                p.Longitude,
+                p.LiveStatus,
+                p.LiveStatusUpdatedAt,
+                p.Availability != null ? p.Availability.TotalSpots : null,
+                p.Availability != null ? p.Availability.AvailableSpots : null,
+                p.Availability != null ? p.Availability.UpdatedAt : null))
+            .ToListAsync(cancellationToken);
+
     public Task<ParkingLot?> GetActiveByIdAsync(Guid id, CancellationToken cancellationToken = default) =>
         db.ParkingLots
             .AsNoTracking()

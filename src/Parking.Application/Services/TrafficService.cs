@@ -24,6 +24,14 @@ namespace Parking.Application.Services;
 ///   no destino (menos de 50 m) responde zero sem chamar a fonte.
 /// - Falha da fonte: tile vira 502, tempo vira 503 — sempre mensagem
 ///   genérica em português, sem chave, sem URL, sem corpo da TomTom.
+/// - Rota traz o passo a passo em pt-BR (instructionsType=text,
+///   language=pt-BR na mesma chamada da geometria, sem custo extra de
+///   cota); fonte sem instruções = steps null, rota continua válida.
+/// - Raio de alcance (isócrona) é só de carro, faixas fixas de
+///   5/10/15 min: a TomTom proíbe pedestrian/bicycle no
+///   calculateReachableRange, então mode=pedestrian é 400 honesto em
+///   vez de polígono inventado (a pé, círculo estimado é do front,
+///   rotulado como estimativa).
 /// </summary>
 public class TrafficService(ITrafficProvider trafficProvider)
 {
@@ -124,13 +132,22 @@ public class TrafficService(ITrafficProvider trafficProvider)
         if (!trafficProvider.Enabled)
             throw new ServiceUnavailableException(DisabledMessage);
 
-        // Colado no destino: linha de dois pontos, sem gastar cota.
+        // Colado no destino: linha de dois pontos e passo único de
+        // chegada, sem gastar cota.
         if (straightLineKm < 0.05)
             return new PublicRouteResponse(0, 0, 0,
                 new[]
                 {
                     new[] { fromLatitude.Value, fromLongitude.Value },
                     new[] { toLatitude.Value, toLongitude.Value },
+                },
+                new[]
+                {
+                    new PublicRouteStepResponse(
+                        "Você chegou ao destino.", "ARRIVE",
+                        "LOCATION_ARRIVAL", null, [], null, null, null,
+                        0, 0, null, 0,
+                        toLatitude.Value, toLongitude.Value),
                 });
 
         return await trafficProvider.GetRouteAsync(
@@ -139,6 +156,90 @@ public class TrafficService(ITrafficProvider trafficProvider)
                 cancellationToken)
             ?? throw new ServiceUnavailableException(
                 "Rota indisponível no momento.");
+    }
+
+    /// <summary>Faixas aceitas do raio de alcance, em minutos de carro.</summary>
+    public static readonly int[] ReachableRangeMinutes = [5, 10, 15];
+
+    /// <summary>
+    /// Raio de alcance de carro (isócrona) a partir de lat/lng, nas
+    /// faixas pedidas em <paramref name="minutes"/> (lista separada
+    /// por vírgula só com 5, 10 e/ou 15; omitido/vazio = as três).
+    /// <paramref name="mode"/> omitido/vazio ou "car" = carro;
+    /// "pedestrian" é 400 explicando o limite da fonte (a TomTom
+    /// proíbe pedestrian/bicycle no calculateReachableRange — raio a
+    /// pé não é inventado aqui); outro valor é 400. Origem
+    /// arredondada a 3 casas e cache de ~5 min por grade+faixa no
+    /// provider. As faixas são buscadas em paralelo e a resposta pode
+    /// vir parcial (faixa que falhou fica fora); todas falhando ou
+    /// sem chave = 503 gracioso.
+    /// </summary>
+    public async Task<PublicReachableRangeResponse> GetReachableRangeAsync(
+        double? latitude, double? longitude, string? minutes, string? mode,
+        CancellationToken cancellationToken = default)
+    {
+        var normalizedMode = string.IsNullOrWhiteSpace(mode)
+            ? "car"
+            : mode.Trim().ToLowerInvariant();
+        if (normalizedMode == "pedestrian")
+            throw new ValidationException(
+                "Raio de alcance a pé não é suportado pela fonte de rotas " +
+                "(a TomTom não calcula isócrona para pedestre). " +
+                "Use mode=car ou desenhe um círculo estimado rotulado como estimativa.");
+        if (normalizedMode != "car")
+            throw new ValidationException(
+                "Modo inválido (mode). Use \"car\" (carro).");
+
+        if (latitude is null || longitude is null)
+            throw new ValidationException(
+                "Informe a origem: lat e lng.");
+        ValidateCoordinate(latitude.Value, -90, 90, "lat");
+        ValidateCoordinate(longitude.Value, -180, 180, "lng");
+
+        var bands = ParseReachableRangeMinutes(minutes);
+
+        if (!trafficProvider.Enabled)
+            throw new ServiceUnavailableException(DisabledMessage);
+
+        var gridLatitude = RoundToGrid(latitude.Value);
+        var gridLongitude = RoundToGrid(longitude.Value);
+        var results = await Task.WhenAll(bands.Select(band =>
+            trafficProvider.GetReachableRangeAsync(
+                gridLatitude, gridLongitude, band, cancellationToken)));
+
+        var ranges = results
+            .Where(result => result is not null)
+            .SelectMany(result => result!.Ranges)
+            .OrderBy(range => range.Minutes)
+            .ToList();
+        if (ranges.Count == 0)
+            throw new ServiceUnavailableException(
+                "Raio de alcance indisponível no momento.");
+
+        // Centro da primeira faixa que deu certo (todas partem da
+        // mesma origem encaixada na via).
+        var center = results.First(result => result is not null)!.Center;
+        return new PublicReachableRangeResponse("car", center, ranges);
+    }
+
+    private static List<int> ParseReachableRangeMinutes(string? minutes)
+    {
+        if (string.IsNullOrWhiteSpace(minutes))
+            return [.. ReachableRangeMinutes];
+
+        var bands = new List<int>();
+        foreach (var item in minutes.Split(','))
+        {
+            if (!int.TryParse(item.Trim(), out var band)
+                || !ReachableRangeMinutes.Contains(band))
+                throw new ValidationException(
+                    "Faixa inválida (minutes). Use 5, 10 e/ou 15 minutos, " +
+                    "separados por vírgula (ex.: minutes=5,10,15).");
+            if (!bands.Contains(band))
+                bands.Add(band);
+        }
+        bands.Sort();
+        return bands;
     }
 
     private static void ValidateCoordinate(double value, double min, double max,

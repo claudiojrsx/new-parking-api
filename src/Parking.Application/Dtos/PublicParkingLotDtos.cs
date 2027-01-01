@@ -131,3 +131,57 @@ public record PublicCityResponse(
     int PlaceCount,
     double Latitude,
     double Longitude);
+
+/// <summary>
+/// Um ponto do mapa de calor de movimento
+/// (GET /public/parking-lots/heatmap, sem login): só local ativo e
+/// aprovado, só coordenada pública do local e intensidade — nenhum
+/// dado pessoal, nenhum dado do dono.
+/// <paramref name="Intensity"/> é o peso normalizado 0–1 para a
+/// camada de calor: nos demais tipos vem do movimento informado pelo
+/// dono (quiet = 0,35, moderate = 0,65, busy = 1,0); no
+/// estacionamento é a ocupação das vagas (1 − livres/total, só quando
+/// o total é conhecido e maior que zero; estacionamento vazio,
+/// ocupação 0, fica fora — sem movimento, sem calor).
+/// <paramref name="Source"/> diz de onde veio a intensidade:
+/// "liveStatus" (movimento informado) ou "parkingOccupancy"
+/// (ocupação de vagas). <paramref name="LiveStatus"/> é
+/// "quiet"/"moderate"/"busy" quando Source é liveStatus e null no
+/// estacionamento (ocupação não vira rótulo inventado).
+/// <paramref name="Type"/> é o código do tipo do local, igual ao da
+/// busca pública. <paramref name="UpdatedAt"/> é quando o movimento/
+/// as vagas foram informados pela última vez (UTC, ISO 8601) — o
+/// endpoint só devolve ponto informado dentro da janela pedida
+/// (maxAgeHours, padrão 24 h), então ponto velho não pinta o mapa
+/// como se fosse agora.
+/// </summary>
+public record PublicHeatmapPointResponse(
+    Guid Id,
+    string Type,
+    double Latitude,
+    double Longitude,
+    double Intensity,
+    string Source,
+    string? LiveStatus,
+    DateTime UpdatedAt);
+
+/// <summary>
+/// Mapa de calor de movimento (GET /public/parking-lots/heatmap, sem
+/// login): retrato leve dos pontos de movimento ao vivo existentes,
+/// para a camada de calor do mapa. <paramref name="GeneratedAt"/> é
+/// quando o retrato foi montado (UTC, ISO 8601; a resposta é cacheada
+/// ~1 min no servidor e no navegador).
+/// <paramref name="MaxAgeHours"/> é a janela de frescor aplicada (só
+/// entra movimento/vagas informados nas últimas N horas; padrão 24,
+/// aceito de 1 a 168). <paramref name="TotalPoints"/> é quantos
+/// pontos casaram antes do teto de resposta (2.000, os de maior
+/// intensidade primeiro) — TotalPoints maior que Points.Count =
+/// resposta truncada pelo teto. Lista vazia é resposta normal (sem
+/// movimento recente informado), não erro: o front esconde a camada
+/// ou avisa que ainda não há movimento informado.
+/// </summary>
+public record PublicHeatmapResponse(
+    DateTime GeneratedAt,
+    int MaxAgeHours,
+    int TotalPoints,
+    IReadOnlyList<PublicHeatmapPointResponse> Points);

@@ -43,14 +43,29 @@ public interface ITrafficProvider
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Rota de carro com trânsito (resumo + geometria) entre origem e
-    /// destino já validados/arredondados por quem chama. Cache em
-    /// memória de ~5 min por grade. Null em qualquer falha da fonte
-    /// (falha não é cacheada).
+    /// Rota de carro com trânsito (resumo + geometria + passo a passo
+    /// em pt-BR) entre origem e destino já validados/arredondados por
+    /// quem chama. Cache em memória de ~5 min por grade. Null em
+    /// qualquer falha da fonte (falha não é cacheada); rota válida sem
+    /// instruções da fonte volta com Steps null, não é falha.
     /// </summary>
     Task<PublicRouteResponse?> GetRouteAsync(
         double fromLatitude, double fromLongitude,
         double toLatitude, double toLongitude,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Uma faixa do raio de alcance de carro (isócrona de
+    /// <paramref name="minutes"/> minutos, só 5/10/15 — validado por
+    /// quem chama) a partir da origem já validada/arredondada à grade
+    /// de 3 casas. Devolve o envelope público com uma faixa só em
+    /// Ranges (quem chama junta as faixas pedidas). Cache em memória
+    /// de ~5 min por grade+faixa. Null em qualquer falha da fonte
+    /// (falha não é cacheada). Só carro: a TomTom proíbe
+    /// pedestrian/bicycle no calculateReachableRange.
+    /// </summary>
+    Task<PublicReachableRangeResponse?> GetReachableRangeAsync(
+        double latitude, double longitude, int minutes,
         CancellationToken cancellationToken = default);
 }
 
