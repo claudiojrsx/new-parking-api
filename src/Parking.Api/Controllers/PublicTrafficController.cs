@@ -32,6 +32,9 @@ public class PublicTrafficController(
     // clique ocasional com cache de grade: 60/min é folga de sobra.
     private const int MaxTilesPerMinutePerIp = 600;
     private const int MaxDriveTimesPerMinutePerIp = 60;
+    // Rota é clique ocasional com cache de grade, igual ao tempo de
+    // carro, mas a resposta é maior: 30/min é folga de sobra.
+    private const int MaxRoutesPerMinutePerIp = 30;
 
     private bool TryConsumeBudget(string bucket, int maxPerMinute)
     {
@@ -119,6 +122,37 @@ public class PublicTrafficController(
                 new { error = "Muitos pedidos de tempo de carro. Aguarde um minuto e tente de novo." });
 
         var result = await trafficService.GetDriveTimeAsync(
+            fromLat, fromLng, toLat, toLng, cancellationToken);
+        Response.Headers.CacheControl = "public, max-age=300";
+        return Ok(result);
+    }
+
+    /// <summary>
+    /// Rota de carro com trânsito da origem ao destino
+    /// (?fromLat=&amp;fromLng=&amp;toLat=&amp;toLng=): resumo
+    /// { minutes, delayMinutes, distanceKm } mais points, a linha da
+    /// rota ([lat, lng]) para desenhar no mapa da Maré sem sair do
+    /// sistema. Mesmas regras do tempo de carro: grade de 3 casas,
+    /// cache ~5 min, máximo de 600 km em linha reta (400), sem chave
+    /// ou fonte fora = 503 gracioso.
+    /// </summary>
+    [HttpGet("route")]
+    [ProducesResponseType(typeof(PublicRouteResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
+    public async Task<ActionResult<PublicRouteResponse>> GetRoute(
+        [FromQuery] double? fromLat,
+        [FromQuery] double? fromLng,
+        [FromQuery] double? toLat,
+        [FromQuery] double? toLng,
+        CancellationToken cancellationToken = default)
+    {
+        if (!TryConsumeBudget("route", MaxRoutesPerMinutePerIp))
+            return StatusCode(StatusCodes.Status429TooManyRequests,
+                new { error = "Muitos pedidos de rota. Aguarde um minuto e tente de novo." });
+
+        var result = await trafficService.GetRouteAsync(
             fromLat, fromLng, toLat, toLng, cancellationToken);
         Response.Headers.CacheControl = "public, max-age=300";
         return Ok(result);

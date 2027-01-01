@@ -99,6 +99,48 @@ public class TrafficService(ITrafficProvider trafficProvider)
                 "Tempo de carro indisponível no momento.");
     }
 
+    /// <summary>Rota de carro com trânsito (resumo + linha); mesmas regras do tempo de carro.</summary>
+    public async Task<PublicRouteResponse> GetRouteAsync(
+        double? fromLatitude, double? fromLongitude,
+        double? toLatitude, double? toLongitude,
+        CancellationToken cancellationToken = default)
+    {
+        if (fromLatitude is null || fromLongitude is null
+            || toLatitude is null || toLongitude is null)
+            throw new ValidationException(
+                "Informe origem e destino: fromLat, fromLng, toLat e toLng.");
+        ValidateCoordinate(fromLatitude.Value, -90, 90, "fromLat");
+        ValidateCoordinate(fromLongitude.Value, -180, 180, "fromLng");
+        ValidateCoordinate(toLatitude.Value, -90, 90, "toLat");
+        ValidateCoordinate(toLongitude.Value, -180, 180, "toLng");
+
+        var straightLineKm = HaversineKm(fromLatitude.Value, fromLongitude.Value,
+            toLatitude.Value, toLongitude.Value);
+        if (straightLineKm > MaxDriveDistanceKm)
+            throw new ValidationException(
+                $"Origem e destino estão longe demais para traçar a rota " +
+                $"(máximo de {MaxDriveDistanceKm:0} km em linha reta).");
+
+        if (!trafficProvider.Enabled)
+            throw new ServiceUnavailableException(DisabledMessage);
+
+        // Colado no destino: linha de dois pontos, sem gastar cota.
+        if (straightLineKm < 0.05)
+            return new PublicRouteResponse(0, 0, 0,
+                new[]
+                {
+                    new[] { fromLatitude.Value, fromLongitude.Value },
+                    new[] { toLatitude.Value, toLongitude.Value },
+                });
+
+        return await trafficProvider.GetRouteAsync(
+                RoundToGrid(fromLatitude.Value), RoundToGrid(fromLongitude.Value),
+                RoundToGrid(toLatitude.Value), RoundToGrid(toLongitude.Value),
+                cancellationToken)
+            ?? throw new ServiceUnavailableException(
+                "Rota indisponível no momento.");
+    }
+
     private static void ValidateCoordinate(double value, double min, double max,
         string parameter)
     {

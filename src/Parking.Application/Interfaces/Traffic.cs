@@ -41,6 +41,17 @@ public interface ITrafficProvider
         double fromLatitude, double fromLongitude,
         double toLatitude, double toLongitude,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Rota de carro com trânsito (resumo + geometria) entre origem e
+    /// destino já validados/arredondados por quem chama. Cache em
+    /// memória de ~5 min por grade. Null em qualquer falha da fonte
+    /// (falha não é cacheada).
+    /// </summary>
+    Task<PublicRouteResponse?> GetRouteAsync(
+        double fromLatitude, double fromLongitude,
+        double toLatitude, double toLongitude,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>
