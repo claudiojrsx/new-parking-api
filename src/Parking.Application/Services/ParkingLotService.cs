@@ -924,6 +924,68 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
             .ToList();
     }
 
+    /// <summary>
+    /// Faixa "Ao vivo na cidade": contagens agregadas reais do recorte
+    /// (cidade pelo slug, ou raio de 10 km das coordenadas; sem recorte,
+    /// todos os locais). Reusa as mesmas regras da busca pública:
+    /// aberto agora pelo horário cadastrado, evento de hoje pelo resumo
+    /// da agenda, cupom pegável pela contagem agrupada. Movimento só
+    /// conta relato moderado/movimentado das últimas 6 horas.
+    /// </summary>
+    public async Task<PublicLiveSummaryResponse> GetPublicLiveSummaryAsync(
+        string? city, double? latitude, double? longitude,
+        CancellationToken cancellationToken = default)
+    {
+        ValidateReferencePoint(latitude, longitude);
+        var lots = await parkingLots.ListActiveAsync(false, cancellationToken);
+
+        string? cityName = null;
+        var cityTerm = CitySlug(city);
+        if (cityTerm.Length > 0)
+        {
+            lots = lots.Where(lot =>
+                ParseCity(lot.Address) is { } parsed
+                && CitySlug(parsed.Name) == cityTerm).ToList();
+            cityName = lots.Select(lot => ParseCity(lot.Address)?.Name)
+                .FirstOrDefault(name => name is not null);
+        }
+        else if (latitude is { } lat && longitude is { } lng)
+        {
+            lots = lots.Where(lot => HaversineKm(lat, lng, lot.Latitude, lot.Longitude) <= 10)
+                .ToList();
+        }
+
+        var nowSp = NowInSaoPaulo();
+        var openIds = lots
+            .Where(lot => OpeningHoursCalculator.Evaluate(
+                lot.WeeklyHours.ToList(), nowSp).IsOpenNow == true)
+            .Select(lot => lot.Id).ToHashSet();
+
+        var ids = lots.Select(lot => lot.Id).ToList();
+        var activeEventsByLot = await placeEvents.ListByLotsAsync(
+            ids, onlyActive: true, cancellationToken);
+        var eventsToday = lots.Count(lot =>
+            PlaceEventService.Summarize(
+                activeEventsByLot.GetValueOrDefault(lot.Id) ?? [], nowSp)
+                .TodayEvent is not null);
+        var couponCounts = await coupons.AvailableCountsByLotsAsync(
+            ids, NowUtc(), cancellationToken);
+        var busyCutoff = NowUtc().AddHours(-6);
+
+        return new PublicLiveSummaryResponse(
+            NowUtc(),
+            cityName,
+            lots.Count,
+            openIds.Count,
+            eventsToday,
+            lots.Count(lot => openIds.Contains(lot.Id)
+                && (lot.Amenities & Amenities.LiveMusic) == Amenities.LiveMusic),
+            lots.Count(lot => couponCounts.GetValueOrDefault(lot.Id) > 0),
+            lots.Count(lot => lot.LiveStatus is LiveStatus.Moderate or LiveStatus.Busy
+                && lot.LiveStatusUpdatedAt is { } updated
+                && AsUtc(updated)!.Value >= busyCutoff));
+    }
+
     /// <summary>Janela padrão de frescor do mapa de calor, em horas.</summary>
     public const int DefaultHeatmapMaxAgeHours = 24;
 

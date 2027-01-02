@@ -204,6 +204,36 @@ public class PublicParkingLotsController(
         Ok(await parkingLotService.ListPublicCitiesAsync(cancellationToken));
 
     /// <summary>
+    /// Faixa "Ao vivo na cidade" da home: contagens reais agregadas
+    /// (abertos agora, eventos hoje, música ao vivo abertos, cupons
+    /// pegáveis, movimento recente) do recorte — city (slug de
+    /// ?cidade=) ou latitude+longitude (raio de 10 km). Cacheada
+    /// ~1 min no servidor e no navegador: é retrato leve, não dado
+    /// pessoal nem do dono.
+    /// </summary>
+    [HttpGet("live")]
+    [ProducesResponseType(typeof(PublicLiveSummaryResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<PublicLiveSummaryResponse>> Live(
+        [FromQuery] string? city,
+        [FromQuery] double? latitude,
+        [FromQuery] double? longitude,
+        CancellationToken cancellationToken = default)
+    {
+        var cacheKey = FormattableString.Invariant(
+            $"live-summary:{city?.Trim().ToLowerInvariant()}:{latitude:F3}:{longitude:F3}");
+        if (!cache.TryGetValue(cacheKey, out PublicLiveSummaryResponse? result)
+            || result is null)
+        {
+            result = await parkingLotService.GetPublicLiveSummaryAsync(
+                city, latitude, longitude, cancellationToken);
+            cache.Set(cacheKey, result, TimeSpan.FromMinutes(1));
+        }
+        Response.Headers.CacheControl = "public, max-age=60";
+        return Ok(result);
+    }
+
+    /// <summary>
     /// Mapa de calor de movimento (camada do mapa): pontos leves
     /// { id, type, latitude, longitude, intensity (0–1), source
     /// ("liveStatus"|"parkingOccupancy"), liveStatus, updatedAt }

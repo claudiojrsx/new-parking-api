@@ -133,6 +133,27 @@ public record PublicCityResponse(
     double Longitude);
 
 /// <summary>
+/// Faixa "Ao vivo na cidade" da home (GET /public/parking-lots/live):
+/// contagens reais e agregadas dos locais ativos/aprovados do recorte
+/// (cidade pelo slug de ?cidade= ou raio de 10 km das coordenadas).
+/// OpenNow só conta horário cadastrado aberto agora (America/Sao_Paulo);
+/// EventsToday conta locais com evento da agenda hoje; LiveMusicOpen
+/// conta abertos com a comodidade música ao vivo cadastrada;
+/// CouponPlaces conta locais com cupom pegável agora; BusyNow conta
+/// movimento moderado/movimentado informado nas últimas 6 horas.
+/// Zero é dado honesto: o front esconde o item zerado.
+/// </summary>
+public record PublicLiveSummaryResponse(
+    DateTime GeneratedAt,
+    string? CityName,
+    int TotalPlaces,
+    int OpenNow,
+    int EventsToday,
+    int LiveMusicOpen,
+    int CouponPlaces,
+    int BusyNow);
+
+/// <summary>
 /// Um ponto do mapa de calor de movimento
 /// (GET /public/parking-lots/heatmap, sem login): só local ativo e
 /// aprovado, só coordenada pública do local e intensidade — nenhum
