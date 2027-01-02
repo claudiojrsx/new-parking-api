@@ -1133,3 +1133,11 @@ public interface IMenuOrderRepository
 
     Task SaveChangesAsync(CancellationToken cancellationToken = default);
 }
+
+public interface IClientPaymentRepository
+{
+    Task<IReadOnlyList<ClientPayment>> ListAsync(CancellationToken cancellationToken = default);
+    Task<ClientPayment?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default);
+    void Add(ClientPayment payment);
+    Task SaveChangesAsync(CancellationToken cancellationToken = default);
+}

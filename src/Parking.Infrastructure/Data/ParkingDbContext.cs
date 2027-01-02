@@ -44,6 +44,7 @@ public abstract class ParkingDbContext(DbContextOptions options) : DbContext(opt
     public DbSet<UserNotification> UserNotifications => Set<UserNotification>();
     public DbSet<PlaceEvent> PlaceEvents => Set<PlaceEvent>();
     public DbSet<PointTransaction> PointTransactions => Set<PointTransaction>();
+    public DbSet<ClientPayment> ClientPayments => Set<ClientPayment>();
     public DbSet<Reservation> Reservations => Set<Reservation>();
     public DbSet<ReservationServiceItem> ReservationServices =>
         Set<ReservationServiceItem>();

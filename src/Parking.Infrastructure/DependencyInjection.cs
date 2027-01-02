@@ -84,6 +84,7 @@ public static class DependencyInjection
         services.AddScoped<INotificationRepository, NotificationRepository>();
         services.AddScoped<IPlaceEventRepository, PlaceEventRepository>();
         services.AddScoped<IPointsRepository, PointsRepository>();
+        services.AddScoped<IClientPaymentRepository, ClientPaymentRepository>();
         services.AddScoped<IReservationRepository, ReservationRepository>();
         services.AddScoped<IStudioRepository, StudioRepository>();
         services.AddScoped<IMenuOrderRepository, MenuOrderRepository>();

@@ -248,6 +248,27 @@ public class AdminController(AdminService adminService) : ControllerBase
     public async Task<ActionResult<MessageResponse>> DeleteUser(Guid id,
         AdminDeleteUserRequest request, CancellationToken cancellationToken) =>
         Ok(await adminService.DeleteUserAsync(AdminId, id, request, cancellationToken));
+
+    [HttpGet("payments")]
+    public async Task<ActionResult<AdminPaymentsOverviewResponse>> Payments(
+        [FromQuery] string? search, CancellationToken cancellationToken) =>
+        Ok(await adminService.PaymentsAsync(AdminId, search, cancellationToken));
+
+    [HttpPost("users/{id:guid}/payments")]
+    public async Task<ActionResult<AdminPaymentResponse>> CreatePayment(Guid id,
+        AdminPaymentRequest request, CancellationToken cancellationToken) =>
+        Ok(await adminService.CreatePaymentAsync(AdminId, id, request, cancellationToken));
+
+    [HttpPost("payments/{id:guid}/mark-paid")]
+    public async Task<ActionResult<AdminPaymentResponse>> MarkPaymentPaid(Guid id,
+        AdminMarkPaymentPaidRequest request, CancellationToken cancellationToken) =>
+        Ok(await adminService.MarkPaymentPaidAsync(AdminId, id, request, cancellationToken));
+
+    [HttpPost("payments/{id:guid}/cancel")]
+    public async Task<ActionResult<AdminPaymentResponse>> CancelPayment(Guid id,
+        CancellationToken cancellationToken) =>
+        Ok(await adminService.CancelPaymentAsync(AdminId, id, cancellationToken));
+
     /// <summary>
     /// Gera link de redefinição de senha da conta (uso único, 1 hora)
     /// para o admin copiar do painel e entregar à pessoa — caminho

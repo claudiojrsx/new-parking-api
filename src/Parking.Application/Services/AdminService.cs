@@ -38,6 +38,7 @@ public class AdminService(
     NotificationService notificationService,
     IEmailSender emailSender,
     IPasswordResetTokenRepository resetTokens,
+    IClientPaymentRepository clientPayments,
     AppOptions appOptions,
     AdminOptions adminOptions,
     TimeProvider timeProvider,
@@ -683,6 +684,131 @@ public class AdminService(
             PlanAccess.Code(user.Plan), user.PlanExpiresAtUtc, NowUtc());
 
         return await ToAdminUserAsync(user, cancellationToken);
+    }
+
+
+    public async Task<AdminPaymentsOverviewResponse> PaymentsAsync(Guid adminId,
+        string? search, CancellationToken cancellationToken = default)
+    {
+        await RequireAdminAsync(adminId, cancellationToken);
+        var now = NowUtc();
+        var allPayments = await clientPayments.ListAsync(cancellationToken);
+        var usersFound = await users.ListForAdminAsync(search, cancellationToken);
+        var paymentUserIds = allPayments.Select(p => p.UserId).ToHashSet();
+        var clients = new List<AdminPaymentClientResponse>();
+        foreach (var user in usersFound.Where(u =>
+            u.Plan != AccountPlan.Essential || paymentUserIds.Contains(u.Id) ||
+            u.OwnerAccessStatus == OwnerAccessStatus.Approved))
+        {
+            var mine = allPayments.Where(p => p.UserId == user.Id).ToList();
+            var open = mine.Where(p => p.Status == "pending").OrderBy(p => p.DueAtUtc).FirstOrDefault();
+            var lastPaid = mine.Where(p => p.Status == "paid").OrderByDescending(p => p.PaidAtUtc).FirstOrDefault();
+            var status = open is not null
+                ? (open.DueAtUtc < now ? "overdue" : "pending")
+                : user.Plan == AccountPlan.Essential ? "essential"
+                : user.PlanExpiresAtUtc is { } exp && exp < now ? "overdue" : "paid";
+            clients.Add(new AdminPaymentClientResponse(user.Id, user.Name, user.Email,
+                user.AvatarUrl, PlanAccess.Code(user.Plan), OwnerAccess.AsUtc(user.PlanExpiresAtUtc),
+                status, lastPaid?.Amount ?? open?.Amount, OwnerAccess.AsUtc(lastPaid?.PaidAtUtc),
+                OwnerAccess.AsUtc(open?.DueAtUtc ?? user.PlanExpiresAtUtc),
+                await parkingLots.CountByOwnerAsync(user.Id, cancellationToken)));
+        }
+        var visibleIds = clients.Select(c => c.UserId).ToHashSet();
+        var payments = allPayments.Where(p => visibleIds.Contains(p.UserId))
+            .Select(p => ToPayment(p, now)).ToList();
+        return new AdminPaymentsOverviewResponse(
+            clients.Count(c => c.PaymentStatus == "paid"),
+            clients.Count(c => c.PaymentStatus == "pending"),
+            clients.Count(c => c.PaymentStatus == "overdue"),
+            allPayments.Where(p => p.Status == "paid" && p.PaidAtUtc is { } d && d.Year == now.Year && d.Month == now.Month).Sum(p => p.Amount),
+            allPayments.Where(p => p.Status == "pending").Sum(p => p.Amount),
+            clients.OrderBy(c => c.PaymentStatus == "overdue" ? 0 : c.PaymentStatus == "pending" ? 1 : 2)
+                .ThenBy(c => c.NextDueAtUtc).ToList(), payments);
+    }
+
+    public async Task<AdminPaymentResponse> CreatePaymentAsync(Guid adminId, Guid userId,
+        AdminPaymentRequest request, CancellationToken cancellationToken = default)
+    {
+        var admin = await RequireAdminAsync(adminId, cancellationToken);
+        var user = await GetUserOrThrowAsync(userId, cancellationToken);
+        var plan = PlanAccess.ParseCode(request.Plan)
+            ?? throw new ValidationException("Informe um plano válido.");
+        if (plan == AccountPlan.Essential)
+            throw new ValidationException("Pagamento é para plano Plus, Pro ou Multi.");
+        if (request.Amount <= 0 || request.Amount > 100000)
+            throw new ValidationException("Informe um valor válido.");
+        var months = Math.Clamp(request.Months ?? 1, 1, 24);
+        var paid = string.Equals(request.Status, "paid", StringComparison.OrdinalIgnoreCase);
+        var now = NowUtc();
+        var due = AsUtc(request.DueAtUtc) ?? now;
+        DateTime? paidAt = paid ? AsUtc(request.PaidAtUtc) ?? now : null;
+        var method = string.IsNullOrWhiteSpace(request.Method) ? "pix" : request.Method.Trim().ToLowerInvariant();
+        if (method.Length > 30) throw new ValidationException("Método muito longo.");
+        var payment = ClientPayment.Create(user.Id, plan, request.Amount, method, paid,
+            due, paidAt, months, TrimOrNull(request.Reference, 160),
+            TrimOrNull(request.Notes, 500), admin.Id, now);
+        clientPayments.Add(payment);
+        if (paid) RenewPlan(user, plan, months, paidAt!.Value);
+        await clientPayments.SaveChangesAsync(cancellationToken);
+        logger.LogInformation("Pagamento {Status} registrado pela administração: admin {AdminId}, usuário {UserId}, plano {Plan}, valor {Amount}.",
+            payment.Status, admin.Id, user.Id, PlanAccess.Code(plan), request.Amount);
+        return ToPayment(payment, now, user);
+    }
+
+    public async Task<AdminPaymentResponse> MarkPaymentPaidAsync(Guid adminId, Guid paymentId,
+        AdminMarkPaymentPaidRequest request, CancellationToken cancellationToken = default)
+    {
+        await RequireAdminAsync(adminId, cancellationToken);
+        var payment = await clientPayments.GetByIdAsync(paymentId, cancellationToken)
+            ?? throw new NotFoundException("Pagamento não encontrado.");
+        if (payment.Status == "paid") return ToPayment(payment, NowUtc());
+        if (payment.Status == "cancelled")
+            throw new ValidationException("Pagamento cancelado não pode ser marcado como pago.");
+        var now = NowUtc(); var paidAt = AsUtc(request.PaidAtUtc) ?? now;
+        var months = Math.Clamp(request.Months ?? payment.Months, 1, 24);
+        payment.MarkPaid(paidAt, now);
+        var user = payment.User ?? await GetUserOrThrowAsync(payment.UserId, cancellationToken);
+        RenewPlan(user, payment.Plan, months, paidAt);
+        await clientPayments.SaveChangesAsync(cancellationToken);
+        return ToPayment(payment, now, user);
+    }
+
+    public async Task<AdminPaymentResponse> CancelPaymentAsync(Guid adminId, Guid paymentId,
+        CancellationToken cancellationToken = default)
+    {
+        await RequireAdminAsync(adminId, cancellationToken);
+        var payment = await clientPayments.GetByIdAsync(paymentId, cancellationToken)
+            ?? throw new NotFoundException("Pagamento não encontrado.");
+        if (payment.Status == "paid")
+            throw new ValidationException("Pagamento já pago não pode ser cancelado aqui.");
+        payment.Cancel(NowUtc());
+        await clientPayments.SaveChangesAsync(cancellationToken);
+        return ToPayment(payment, NowUtc());
+    }
+
+    private static void RenewPlan(User user, AccountPlan plan, int months, DateTime paidAtUtc)
+    {
+        var baseDate = user.Plan == plan && user.PlanExpiresAtUtc is { } exp && exp > paidAtUtc
+            ? exp : paidAtUtc;
+        user.SetPlan(plan, baseDate.AddMonths(months));
+    }
+    private static DateTime? AsUtc(DateTime? value) => value is { } d
+        ? DateTime.SpecifyKind(d.Kind == DateTimeKind.Local ? d.ToUniversalTime() : d, DateTimeKind.Utc) : null;
+    private static string? TrimOrNull(string? value, int max)
+    {
+        var trimmed = value?.Trim();
+        if (string.IsNullOrWhiteSpace(trimmed)) return null;
+        if (trimmed.Length > max) throw new ValidationException($"Texto deve ter no máximo {max} caracteres.");
+        return trimmed;
+    }
+    private static AdminPaymentResponse ToPayment(ClientPayment p, DateTime now, User? user = null)
+    {
+        var owner = user ?? p.User;
+        var status = p.Status == "pending" && p.DueAtUtc < now ? "overdue" : p.Status;
+        return new AdminPaymentResponse(p.Id, p.UserId, owner?.Name ?? "", owner?.Email ?? "",
+            PlanAccess.Code(p.Plan), p.Amount, p.Method, status,
+            OwnerAccess.AsUtc(p.DueAtUtc)!.Value, OwnerAccess.AsUtc(p.PaidAtUtc),
+            p.Months, p.Reference, p.Notes, OwnerAccess.AsUtc(p.CreatedAtUtc)!.Value);
     }
 
     /// <summary>

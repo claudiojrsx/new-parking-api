@@ -175,3 +175,19 @@ public record AdminPasswordResetLinkResponse(
     DateTime ExpiresAtUtc,
     string UserName,
     string UserEmail);
+
+public record AdminPaymentRequest(string? Plan, decimal Amount, string? Method,
+    string? Status, DateTime? DueAtUtc, DateTime? PaidAtUtc, int? Months,
+    string? Reference, string? Notes);
+public record AdminMarkPaymentPaidRequest(DateTime? PaidAtUtc, int? Months);
+public record AdminPaymentResponse(Guid Id, Guid UserId, string UserName, string UserEmail,
+    string Plan, decimal Amount, string Method, string Status, DateTime DueAtUtc,
+    DateTime? PaidAtUtc, int Months, string? Reference, string? Notes,
+    DateTime CreatedAtUtc);
+public record AdminPaymentClientResponse(Guid UserId, string Name, string Email,
+    string? AvatarUrl, string Plan, DateTime? PlanExpiresAtUtc, string PaymentStatus,
+    decimal? LastAmount, DateTime? LastPaidAtUtc, DateTime? NextDueAtUtc, int PlacesCount);
+public record AdminPaymentsOverviewResponse(int PaidClients, int PendingClients,
+    int OverdueClients, decimal ReceivedThisMonth, decimal PendingAmount,
+    IReadOnlyList<AdminPaymentClientResponse> Clients,
+    IReadOnlyList<AdminPaymentResponse> Payments);
