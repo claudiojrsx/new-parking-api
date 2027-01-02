@@ -189,11 +189,28 @@ public class PublicParkingLotsController(
         [FromQuery] bool onlyHappeningToday = false,
         [FromQuery] string? city = null,
         [FromQuery] int? limit = null,
-        CancellationToken cancellationToken = default) =>
-        Ok(await parkingLotService.SearchPublicAsync(
-            search, neighborhood, latitude, longitude, radiusKm, onlyAvailable,
-            onlyOpenNow, amenities, sort, minRating, type, onlyWithCoupon,
-            onlyHappeningToday, city, limit, cancellationToken));
+        CancellationToken cancellationToken = default)
+    {
+        // Cache curto da busca (90 s): a home dispara a mesma busca
+        // para todo visitante e cada miss varre o catálogo inteiro no
+        // Neon (transferência). Coordenadas arredondadas a ~100 m na
+        // chave — distância exibida varia no máximo isso dentro da
+        // janela. Parâmetro inválido nunca entra (o serviço lança
+        // 400 antes de gravar).
+        var cacheKey = FormattableString.Invariant(
+            $"public-search:{search?.Trim().ToLowerInvariant()}:{neighborhood?.Trim().ToLowerInvariant()}:{latitude:F3}:{longitude:F3}:{radiusKm}:{onlyAvailable}:{onlyOpenNow}:{amenities?.Trim().ToLowerInvariant()}:{sort?.Trim().ToLowerInvariant()}:{minRating}:{type?.Trim().ToLowerInvariant()}:{onlyWithCoupon}:{onlyHappeningToday}:{city?.Trim().ToLowerInvariant()}:{limit}");
+        if (!cache.TryGetValue(cacheKey, out IReadOnlyList<PublicParkingLotResponse>? result)
+            || result is null)
+        {
+            result = await parkingLotService.SearchPublicAsync(
+                search, neighborhood, latitude, longitude, radiusKm, onlyAvailable,
+                onlyOpenNow, amenities, sort, minRating, type, onlyWithCoupon,
+                onlyHappeningToday, city, limit, cancellationToken);
+            cache.Set(cacheKey, result, TimeSpan.FromSeconds(90));
+        }
+        Response.Headers.CacheControl = "public, max-age=60";
+        return Ok(result);
+    }
 
     /// <summary>
     /// Cidades com locais ativos e aprovados (seletor principal da
@@ -203,8 +220,20 @@ public class PublicParkingLotsController(
     [HttpGet("cities")]
     [ProducesResponseType(typeof(IReadOnlyList<PublicCityResponse>), StatusCodes.Status200OK)]
     public async Task<ActionResult<IReadOnlyList<PublicCityResponse>>> Cities(
-        CancellationToken cancellationToken = default) =>
-        Ok(await parkingLotService.ListPublicCitiesAsync(cancellationToken));
+        CancellationToken cancellationToken = default)
+    {
+        // Cidades mudam devagar (aprovação de local): 10 min de cache
+        // poupa varrer o catálogo no Neon a cada abertura da home.
+        const string cacheKey = "public-cities";
+        if (!cache.TryGetValue(cacheKey, out IReadOnlyList<PublicCityResponse>? result)
+            || result is null)
+        {
+            result = await parkingLotService.ListPublicCitiesAsync(cancellationToken);
+            cache.Set(cacheKey, result, TimeSpan.FromMinutes(10));
+        }
+        Response.Headers.CacheControl = "public, max-age=600";
+        return Ok(result);
+    }
 
     /// <summary>
     /// Faixa "Ao vivo na cidade" da home: contagens reais agregadas
@@ -230,9 +259,9 @@ public class PublicParkingLotsController(
         {
             result = await parkingLotService.GetPublicLiveSummaryAsync(
                 city, latitude, longitude, cancellationToken);
-            cache.Set(cacheKey, result, TimeSpan.FromMinutes(1));
+            cache.Set(cacheKey, result, TimeSpan.FromMinutes(5));
         }
-        Response.Headers.CacheControl = "public, max-age=60";
+        Response.Headers.CacheControl = "public, max-age=300";
         return Ok(result);
     }
 
@@ -277,9 +306,9 @@ public class PublicParkingLotsController(
         {
             result = await parkingLotService.GetPublicHeatmapAsync(
                 maxAgeHours, minLat, maxLat, minLng, maxLng, cancellationToken);
-            cache.Set(cacheKey, result, TimeSpan.FromMinutes(1));
+            cache.Set(cacheKey, result, TimeSpan.FromMinutes(5));
         }
-        Response.Headers.CacheControl = "public, max-age=60";
+        Response.Headers.CacheControl = "public, max-age=300";
         return Ok(result);
     }
 

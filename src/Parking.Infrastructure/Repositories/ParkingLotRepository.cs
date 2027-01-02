@@ -30,6 +30,10 @@ public class ParkingLotRepository(ParkingDbContext db) : IParkingLotRepository
         CancellationToken cancellationToken = default) =>
         await db.ParkingLots
             .AsNoTracking()
+            // Split query: sem ele, o JOIN fotos x horários multiplica
+            // as linhas (explosão cartesiana) e a transferência do
+            // Neon estoura a cada busca pública.
+            .AsSplitQuery()
             .Include(p => p.PriceTable)
             .Include(p => p.Availability)
             .Include(p => p.WeeklyHours)
@@ -78,6 +82,7 @@ public class ParkingLotRepository(ParkingDbContext db) : IParkingLotRepository
         IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken = default) =>
         await db.ParkingLots
             .AsNoTracking()
+            .AsSplitQuery()
             .Include(p => p.PriceTable)
             .Include(p => p.Availability)
             .Include(p => p.WeeklyHours)
