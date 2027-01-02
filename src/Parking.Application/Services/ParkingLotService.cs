@@ -741,6 +741,7 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
         string? amenities = null, string? sort = null, double? minRating = null,
         string? type = null, bool onlyWithCoupon = false,
         bool onlyHappeningToday = false, string? city = null,
+        int? limit = null,
         CancellationToken cancellationToken = default)
     {
         var typeFilter = ParseTypeFilter(type);
@@ -748,6 +749,8 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
         var sortMode = ParseSort(sort);
         if (minRating is { } min && (!double.IsFinite(min) || min < 1 || min > 5))
             throw new ValidationException("minRating deve ser de 1 a 5 (ex.: 4 ou 4.5).");
+        if (limit is { } lim && (lim < 1 || lim > 100))
+            throw new ValidationException("limit deve ser de 1 a 100.");
         ValidateReferencePoint(latitude, longitude);
         if (radiusKm is { } radius)
         {
@@ -890,7 +893,10 @@ public class ParkingLotService(IParkingLotRepository parkingLots, IReviewReposit
                 : results.OrderBy(r => r.Lot.Name, StringComparer.CurrentCultureIgnoreCase),
         };
 
-        return ordered.Select(r => ToPublicResponse(r.Lot, r.DistanceKm, r.Aggregate,
+        // limit (vitrine inicial da home): corta DEPOIS de ordenar —
+        // com coordenadas, são os mais próximos da referência.
+        var limited = limit is { } take ? ordered.Take(take) : ordered;
+        return limited.Select(r => ToPublicResponse(r.Lot, r.DistanceKm, r.Aggregate,
             menuCounts.GetValueOrDefault(r.Lot.Id),
             publicCamerasByLot.GetValueOrDefault(r.Lot.Id) ?? [],
             couponCounts.GetValueOrDefault(r.Lot.Id),

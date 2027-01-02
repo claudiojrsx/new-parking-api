@@ -157,7 +157,9 @@ public class PublicParkingLotsController(
     /// faixa priceLevel nos demais tipos, sem faixa por último — na busca
     /// de todos os tipos agrupa estacionamentos, quiosques, bares,
     /// pizzarias, cafés, estúdios de beleza, sorveterias, padarias e
-    /// perfumarias nessa ordem e ordena pelo preço dentro do grupo; omitido mantém o
+    /// perfumarias nessa ordem e ordena pelo preço dentro do grupo; limit (1 a 100,
+    /// fora disso 400) corta o resultado já ordenado — a vitrine inicial da
+    /// home pede os 24 mais próximos sem baixar a cidade inteira; omitido mantém o
     /// padrão: distância com coordenadas, nome sem) e minRating (média
     /// mínima das avaliações visíveis, de 1 a 5; sem avaliação fica fora).
     /// type, código de comodidade, sort ou minRating inválido retorna 400.
@@ -186,11 +188,12 @@ public class PublicParkingLotsController(
         [FromQuery] bool onlyWithCoupon = false,
         [FromQuery] bool onlyHappeningToday = false,
         [FromQuery] string? city = null,
+        [FromQuery] int? limit = null,
         CancellationToken cancellationToken = default) =>
         Ok(await parkingLotService.SearchPublicAsync(
             search, neighborhood, latitude, longitude, radiusKm, onlyAvailable,
             onlyOpenNow, amenities, sort, minRating, type, onlyWithCoupon,
-            onlyHappeningToday, city, cancellationToken));
+            onlyHappeningToday, city, limit, cancellationToken));
 
     /// <summary>
     /// Cidades com locais ativos e aprovados (seletor principal da
