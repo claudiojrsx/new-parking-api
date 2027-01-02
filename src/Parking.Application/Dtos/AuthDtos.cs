@@ -19,6 +19,16 @@ public record RegisterRequest(
     string? AccountType = null,
     OwnerRequestRequest? OwnerRequest = null);
 
+/// <summary>Login/cadastro com Google: ID token do Google Identity Services.
+/// accountType/ownerRequest têm o mesmo sentido do cadastro por senha e só
+/// são usados quando a conta ainda não existe.</summary>
+public record GoogleLoginRequest(
+    [Required, StringLength(4096)] string IdToken,
+    string? AccountType = null,
+    OwnerRequestRequest? OwnerRequest = null);
+
+public record GoogleAuthConfigResponse(bool Enabled, string? ClientId);
+
 public record LoginRequest(
     [Required, EmailAddress] string Email,
     [Required] string Password);

@@ -85,3 +85,8 @@ services:
       # criação do Blueprint e preencher depois em Environment.
       - key: TomTom__ApiKey
         sync: false
+      # Login com Google (opcional): Client ID OAuth tipo Web do
+      # Google Cloud. Vazio = botão escondido. Origens autorizadas:
+      # https://marecidade.com.br e https://www.marecidade.com.br.
+      - key: GoogleAuth__ClientId
+        sync: false

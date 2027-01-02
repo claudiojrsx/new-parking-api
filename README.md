@@ -3872,3 +3872,39 @@ frescor de 24 h, recorte e validações), mais HTTP local da API
 sandbox de teste). **Não testado com chave real** da TomTom nem em
 produção/Render — conferir após colar a chave (passo 4 acima) e
 após cada deploy (rota com `steps`, isócrona e calor em produção).
+
+## Login com Google (02/01/2027)
+
+Entrar/criar conta com Google (Google Identity Services), ao lado do
+login por e-mail/senha (que continua igual). O front busca
+`GET /auth/google/config`; sem Client ID configurado, `enabled:false`
+e o botão nem aparece. Com ele, o botão oficial do Google devolve um
+ID token, o front manda para `POST /auth/google` e a API valida com a
+biblioteca oficial do Google (assinatura, emissor, validade, audiência
+e e-mail verificado) antes de emitir o JWT da Maré. Conta já vinculada
+entra direto; e-mail verificado igual ao de conta existente vincula
+nela sem duplicar; conta nova nasce visitante (ou dono `pending` com
+`accountType:"owner"` + `ownerRequest`, igual ao cadastro por senha),
+com foto do Google se houver e senha aleatória inutilizável (senha só
+via "esqueci minha senha"). Migration `AddGoogleSubject` nos dois
+providers (coluna `Users.GoogleSubject`, índice único filtrado).
+
+### Ativar (uma vez, no Google Cloud + Render)
+
+1. [Google Cloud Console](https://console.cloud.google.com/) → crie ou
+   escolha um projeto (ex.: `Mare`).
+2. **APIs e serviços → Tela de consentimento OAuth**: tipo **Externo**,
+   nome do app `Maré`, e-mail de suporte e do desenvolvedor; salve e
+   **publique** o app (senão só e-mails de teste entram).
+3. **APIs e serviços → Credenciais → Criar credenciais → ID do cliente
+   OAuth → Aplicativo da Web**, nome `Mare Web`.
+4. Em **Origens JavaScript autorizadas**, adicione exatamente:
+   `https://marecidade.com.br`, `https://www.marecidade.com.br` e,
+   para teste local, `http://localhost:4200`. URI de redirecionamento
+   não é necessária (o fluxo é o botão GIS com ID token).
+5. Copie o **ID do cliente** (termina em `.apps.googleusercontent.com`;
+   é público, não é segredo — não existe client secret neste fluxo) e
+   cole no Render em **Environment → `GoogleAuth__ClientId`**, salvando
+   (o Render redeploya sozinho). Não cole no chat nem no Git.
+6. Abra `marecidade.com.br/login`: o botão "Continuar com Google"
+   aparece sozinho, sem rebuild do front.

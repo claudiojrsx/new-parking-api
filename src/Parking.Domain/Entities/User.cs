@@ -45,6 +45,16 @@ public class User
     /// </summary>
     public string? AvatarUrl { get; private set; }
 
+    /// <summary>Subject (sub) da conta Google vinculada; null = só senha.</summary>
+    public string? GoogleSubject { get; private set; }
+
+    public void LinkGoogle(string subject)
+    {
+        if (string.IsNullOrWhiteSpace(subject))
+            throw new Exceptions.DomainException("Conta Google inválida.");
+        GoogleSubject = subject.Trim();
+    }
+
     /// <summary>Define/troca a foto de perfil (URL já salva no storage).</summary>
     public void SetAvatar(string avatarUrl)
     {

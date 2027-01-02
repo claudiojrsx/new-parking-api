@@ -6,6 +6,7 @@ namespace Parking.Application.Interfaces;
 public interface IUserRepository
 {
     Task<User?> GetByEmailAsync(string email, CancellationToken cancellationToken = default);
+    Task<User?> GetByGoogleSubjectAsync(string subject, CancellationToken cancellationToken = default);
 
     /// <summary>Conta por id (perfil /me), rastreada; null se não existir (ex.: token de conta já excluída).</summary>
     Task<User?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default);

@@ -80,6 +80,8 @@ public class UserConfiguration : IEntityTypeConfiguration<User>
         // Foto de perfil (migration AddUserAvatar): URL pública ou null
         // (sem foto); mesmo teto das demais URLs de foto (500).
         builder.Property(u => u.AvatarUrl).HasMaxLength(500);
+        builder.Property(u => u.GoogleSubject).HasMaxLength(255);
+        builder.HasIndex(u => u.GoogleSubject).IsUnique();
         builder.Property(u => u.IsBlocked).HasDefaultValue(false).IsRequired();
         builder.Property(u => u.BlockedAtUtc);
         // Acesso de dono: contas anteriores nascem "none" pelo default da

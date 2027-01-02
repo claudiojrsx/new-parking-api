@@ -16,7 +16,9 @@ public class AuthService(
     AppOptions appOptions,
     AdminOptions adminOptions,
     NotificationService notificationService,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider,
+    GoogleAuthOptions googleAuthOptions,
+    IGoogleIdentityVerifier googleVerifier)
 {
     /// <summary>Validade do link de redefinição.</summary>
     public static readonly TimeSpan ResetTokenLifetime = TimeSpan.FromHours(1);
@@ -43,24 +45,8 @@ public class AuthService(
     /// </summary>
     public async Task<AuthResponse> RegisterAsync(RegisterRequest request, CancellationToken cancellationToken = default)
     {
-        var accountType = request.AccountType?.Trim().ToLowerInvariant();
-        var wantsOwner = accountType switch
-        {
-            null or "" or "visitor" => false,
-            "owner" => true,
-            _ => throw new ValidationException(
-                $"Tipo de conta inválido: \"{request.AccountType?.Trim()}\". " +
-                "Valores válidos: \"visitor\" (visitante) ou \"owner\" " +
-                "(dono de estabelecimento)."),
-        };
-
-        // Valida a solicitação antes de criar qualquer coisa: dono sem
-        // dados válidos do estabelecimento não ganha conta pela metade.
-        var ownerRequest = wantsOwner
-            ? OwnerAccess.ValidateRequest(request.OwnerRequest,
-                "Para criar uma conta de dono, informe os dados do " +
-                "estabelecimento (nome, tipo, cidade e telefone).")
-            : default;
+        var (wantsOwner, ownerRequest) = ParseAccountType(
+            request.AccountType, request.OwnerRequest);
 
         var email = request.Email.Trim().ToLowerInvariant();
 
@@ -82,6 +68,64 @@ public class AuthService(
             await notificationService.NotifyAdminsOwnerRequestAsync(
                 user, cancellationToken);
 
+        return BuildResponse(user);
+    }
+
+    public GoogleAuthConfigResponse GoogleConfig() => new(
+        googleAuthOptions.IsConfigured,
+        googleAuthOptions.IsConfigured ? googleAuthOptions.ClientId.Trim() : null);
+
+    /// <summary>
+    /// Entra ou cria conta com Google. Conta já vinculada pelo subject
+    /// entra direto; e-mail verificado igual ao de conta existente
+    /// vincula nela (mesma pessoa, sem duplicar); senão cria visitante
+    /// (ou dono pending, se accountType owner + ownerRequest, igual ao
+    /// cadastro por senha). Conta nova ganha hash de senha aleatória
+    /// inutilizável — login por senha só depois de "esqueci minha senha".
+    /// </summary>
+    public async Task<AuthResponse> GoogleLoginAsync(GoogleLoginRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        if (!googleAuthOptions.IsConfigured)
+            throw new ValidationException(
+                "O login com Google ainda não está ativado na Maré. Entre com e-mail e senha.");
+        var identity = await googleVerifier.VerifyAsync(request.IdToken, cancellationToken)
+            ?? throw new InvalidCredentialsException(
+                "Não foi possível confirmar sua conta Google. Tente de novo.");
+
+        var user = await users.GetByGoogleSubjectAsync(identity.Subject, cancellationToken);
+        var isNew = false;
+        if (user is null)
+        {
+            user = await users.GetByEmailAsync(identity.Email, cancellationToken);
+            if (user is not null && user.GoogleSubject is not null
+                && user.GoogleSubject != identity.Subject)
+                throw new ConflictException(
+                    "Este e-mail já está vinculado a outra conta Google.");
+            if (user is null)
+            {
+                var (wantsOwner, ownerRequest) = ParseAccountType(
+                    request.AccountType, request.OwnerRequest);
+                user = User.Create(identity.Name, identity.Email,
+                    passwordHasher.Hash(GenerateRawToken() + GenerateRawToken()));
+                if (wantsOwner)
+                    user.RequestOwnerAccess(ownerRequest.EstablishmentName,
+                        ownerRequest.PlaceType, ownerRequest.City, ownerRequest.Phone,
+                        timeProvider.GetUtcNow().UtcDateTime);
+                isNew = true;
+            }
+            user.LinkGoogle(identity.Subject);
+            if (user.AvatarUrl is null && identity.PictureUrl is not null)
+                user.SetAvatar(identity.PictureUrl);
+            if (isNew) await users.AddAsync(user, cancellationToken);
+            await users.SaveChangesAsync(cancellationToken);
+            if (isNew && user.OwnerAccessStatus == OwnerAccessStatus.Pending)
+                await notificationService.NotifyAdminsOwnerRequestAsync(user, cancellationToken);
+        }
+        if (user.IsBlocked)
+            throw new ForbiddenException(
+                "Sua conta foi bloqueada pela administração da Maré. " +
+                "Se você acha que foi um engano, fale com a equipe da Maré.");
         return BuildResponse(user);
     }
 
@@ -176,6 +220,27 @@ public class AuthService(
 
         return new MessageResponse(
             "Senha redefinida com sucesso. Entre com a sua nova senha.");
+    }
+
+    private static (bool WantsOwner, (string EstablishmentName, PlaceType PlaceType, string City, string Phone) OwnerRequest)
+        ParseAccountType(string? accountTypeRaw, OwnerRequestRequest? ownerRequestRaw)
+    {
+        var accountType = accountTypeRaw?.Trim().ToLowerInvariant();
+        var wantsOwner = accountType switch
+        {
+            null or "" or "visitor" => false,
+            "owner" => true,
+            _ => throw new ValidationException(
+                $"Tipo de conta inválido: \"{accountTypeRaw?.Trim()}\". " +
+                "Valores válidos: \"visitor\" (visitante) ou \"owner\" " +
+                "(dono de estabelecimento)."),
+        };
+        var ownerRequest = wantsOwner
+            ? OwnerAccess.ValidateRequest(ownerRequestRaw,
+                "Para criar uma conta de dono, informe os dados do " +
+                "estabelecimento (nome, tipo, cidade e telefone).")
+            : default;
+        return (wantsOwner, ownerRequest);
     }
 
     private AuthResponse BuildResponse(User user)

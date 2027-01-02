@@ -10,6 +10,9 @@ public class UserRepository(ParkingDbContext db) : IUserRepository
     public Task<User?> GetByEmailAsync(string email, CancellationToken cancellationToken = default) =>
         db.Users.FirstOrDefaultAsync(u => u.Email == email, cancellationToken);
 
+    public Task<User?> GetByGoogleSubjectAsync(string subject, CancellationToken cancellationToken = default) =>
+        db.Users.FirstOrDefaultAsync(u => u.GoogleSubject == subject, cancellationToken);
+
     public Task<User?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default) =>
         db.Users.FirstOrDefaultAsync(u => u.Id == id, cancellationToken);
 

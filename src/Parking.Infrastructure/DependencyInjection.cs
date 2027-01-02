@@ -60,6 +60,12 @@ public static class DependencyInjection
         var adminOptions = configuration.GetSection(AdminOptions.SectionName)
             .Get<AdminOptions>() ?? new AdminOptions();
         services.AddSingleton(adminOptions);
+        // Login com Google: Client ID só da configuração
+        // (GoogleAuth__ClientId no Render). Vazio = botão escondido.
+        var googleAuthOptions = configuration.GetSection(GoogleAuthOptions.SectionName)
+            .Get<GoogleAuthOptions>() ?? new GoogleAuthOptions();
+        services.AddSingleton(googleAuthOptions);
+        services.AddScoped<IGoogleIdentityVerifier, GoogleIdentityVerifier>();
         services.AddSingleton(emailOptions);
         services.AddSingleton<IEmailSender>(provider => new SmtpEmailSender(
             emailOptions, isDevelopment,
