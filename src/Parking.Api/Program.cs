@@ -115,10 +115,26 @@ var corsOriginList = builder.Configuration
     .SelectMany(value => value!.Split(',',
         StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
     .ToArray();
-var corsOrigins = corsOriginList.Length > 0
+var configuredCorsOrigins = corsOriginList.Length > 0
     ? corsOriginList
     : (builder.Configuration["Cors:AllowedOrigins"] ?? "http://localhost:4200")
         .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+// App Capacitor: a WebView serve o front de uma origem local fixa —
+// https://localhost no Android (androidScheme padrão) e
+// capacitor://localhost no iOS. Sem liberar essas origens o APK
+// instala e abre, mas toda chamada à API morre no CORS. Entram
+// sempre, somadas às configuradas por ambiente, para o app funcionar
+// sem depender de variável nova no painel de hospedagem.
+var capacitorOrigins = new[]
+{
+    "https://localhost",
+    "capacitor://localhost",
+    "http://localhost",
+};
+var corsOrigins = configuredCorsOrigins
+    .Concat(capacitorOrigins)
+    .Distinct(StringComparer.OrdinalIgnoreCase)
+    .ToArray();
 builder.Services.AddCors(options => options.AddPolicy("AngularDev", policy => policy
     .WithOrigins(corsOrigins)
     .AllowAnyHeader()
